@@ -7,20 +7,22 @@ struct HealthSyncApp: App {
     ///
     /// actor 的序列化只在同一個實例內成立，所以實例所有權必須釘在這裡：
     /// 誰想用就自己 new 一個的話，兩個實例會對著同一個目錄互踩，保證形同虛設。
-    private let store = FileHealthDataStore(containerDirectory: HealthSyncApp.containerDirectory)
+    ///
+    /// 解析不到 Documents 時是 `nil`，`RootView` 會顯示錯誤文字。刻意不退回暫存目錄：
+    /// 那裡的檔案系統可以隨時清掉，而且在「檔案」App 中看不到——
+    /// 健康資料寫進去等於既沒存到也沒人知道。
+    private let store: FileHealthDataStore?
+
+    init() {
+        store = (try? FileHealthDataStore.documentsDirectory())
+            .map { FileHealthDataStore(containerDirectory: $0) }
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(\.healthDataStore, store)
         }
-    }
-
-    private static var containerDirectory: URL {
-        // 解析不到 Documents 代表沙盒異常。退回暫存目錄讓 App 仍能啟動，
-        // 建目錄的結果會在 RootView 上顯示，不會靜默無事。
-        (try? FileHealthDataStore.documentsDirectory())
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
     }
 }
 
