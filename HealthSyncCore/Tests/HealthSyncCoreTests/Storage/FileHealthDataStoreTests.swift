@@ -2,14 +2,26 @@ import Foundation
 import XCTest
 @testable import HealthSyncCore
 
-final class FileHealthDataStoreTests: XCTestCase {
-    /// 可推進的假時鐘，讓 error log 的時間戳可預測。
-    private final class TestClock {
-        var now: Date
-        init(_ now: Date) { self.now = now }
-        func advance(_ seconds: TimeInterval) { now = now.addingTimeInterval(seconds) }
+/// 可推進的假時鐘，讓 error log 的時間戳可預測。
+///
+/// store 的 `now` 是 `@Sendable`，時鐘會被帶進 actor，所以這裡自己上鎖；
+/// `@unchecked` 在這是有憑有據的，不是把檢查關掉了事。
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Date
+
+    init(_ value: Date) { self.value = value }
+
+    var now: Date {
+        lock.withLock { value }
     }
 
+    func advance(_ seconds: TimeInterval) {
+        lock.withLock { value = value.addingTimeInterval(seconds) }
+    }
+}
+
+final class FileHealthDataStoreTests: XCTestCase {
     private var root: URL!
     private var clock: TestClock!
     private var store: FileHealthDataStore!
@@ -39,16 +51,16 @@ final class FileHealthDataStoreTests: XCTestCase {
 
     // MARK: - 目錄結構
 
-    func testPrepareDirectoriesCreatesTheStructure() throws {
-        try store.prepareDirectories()
+    func testPrepareDirectoriesCreatesTheStructure() async throws {
+        try await store.prepareDirectories()
         XCTAssertTrue(isDirectory(root.appendingPathComponent("HealthData")))
         XCTAssertTrue(isDirectory(root.appendingPathComponent("HealthData/Daily")))
         XCTAssertTrue(isDirectory(root.appendingPathComponent("HealthData/Metadata")))
     }
 
-    func testFilesLandOnTheContractedPaths() throws {
-        try store.writeDailySnapshot(SnapshotFixtures.full)
-        store.recordError(category: .storage, message: "測試")
+    func testFilesLandOnTheContractedPaths() async throws {
+        try await store.writeDailySnapshot(SnapshotFixtures.full)
+        await store.recordError(category: .storage, message: "測試")
 
         XCTAssertTrue(exists(root.appendingPathComponent("HealthData/Daily/2026-08-05.json")))
         XCTAssertTrue(exists(root.appendingPathComponent("HealthData/Metadata/sync_state.json")))
@@ -56,19 +68,19 @@ final class FileHealthDataStoreTests: XCTestCase {
     }
 
     /// 寫入不必先建目錄，缺的會自己補上。
-    func testWritingCreatesMissingDirectories() throws {
+    func testWritingCreatesMissingDirectories() async throws {
         XCTAssertFalse(exists(store.dailyDirectory))
-        try store.writeDailySnapshot(SnapshotFixtures.full)
+        try await store.writeDailySnapshot(SnapshotFixtures.full)
         XCTAssertTrue(exists(store.dailyURL(for: SnapshotFixtures.date("2026-08-05"))))
     }
 
     // MARK: - 原子寫入
 
-    func testWrittenFileIsCompleteAndLeavesNoTemporaries() throws {
-        try store.writeDailySnapshot(SnapshotFixtures.full)
-        store.recordError(category: .sync, message: "測試")
+    func testWrittenFileIsCompleteAndLeavesNoTemporaries() async throws {
+        try await store.writeDailySnapshot(SnapshotFixtures.full)
+        await store.recordError(category: .sync, message: "測試")
 
-        let decoded = try store.readDailySnapshot(for: SnapshotFixtures.date("2026-08-05"))
+        let decoded = try await store.readDailySnapshot(for: SnapshotFixtures.date("2026-08-05"))
         XCTAssertEqual(decoded, SnapshotFixtures.full)
 
         for directory in [store.dailyDirectory, store.metadataDirectory] {
@@ -81,216 +93,306 @@ final class FileHealthDataStoreTests: XCTestCase {
     }
 
     /// rename 之後舊內容一個位元組都不該留下。
-    func testWritingTheSameDateTwiceReplacesTheFileEntirely() throws {
+    func testWritingTheSameDateTwiceReplacesTheFileEntirely() async throws {
         let date = SnapshotFixtures.date("2026-08-05")
-        try store.writeDailySnapshot(SnapshotFixtures.full)
+        try await store.writeDailySnapshot(SnapshotFixtures.full)
         let firstSize = try Data(contentsOf: store.dailyURL(for: date)).count
 
         let replacement = SnapshotFixtures.emptyDay("2026-08-05")
-        try store.writeDailySnapshot(replacement)
+        try await store.writeDailySnapshot(replacement)
 
         let data = try Data(contentsOf: store.dailyURL(for: date))
         XCTAssertEqual(data, try HealthJSON.encode(replacement))
         XCTAssertNotEqual(data.count, firstSize, "第二次寫入應完全取代第一次，而不是合併")
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("Garmin Connect"))
-        XCTAssertEqual(try store.storedDailyDates(), [date], "覆寫不該產生第二個檔案")
+        let dates = try await store.storedDailyDates()
+        XCTAssertEqual(dates, [date], "覆寫不該產生第二個檔案")
     }
 
-    func testReadingAMissingDayReturnsNil() throws {
-        XCTAssertNil(try store.readDailySnapshot(for: SnapshotFixtures.date("2026-08-05")))
+    func testReadingAMissingDayReturnsNil() async throws {
+        let snapshot = try await store.readDailySnapshot(for: SnapshotFixtures.date("2026-08-05"))
+        XCTAssertNil(snapshot)
     }
 
     // MARK: - Sync state
 
-    func testLoadingSyncStateWithoutAFileReturnsTheDefault() {
-        XCTAssertEqual(store.loadSyncState(), SyncState.initial)
-        XCTAssertTrue(store.loadErrorLog().isEmpty, "檔案不存在是正常情況，不該記成錯誤")
+    func testLoadingSyncStateWithoutAFileReturnsTheDefault() async {
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state, SyncState.initial)
+        let log = await store.loadErrorLog()
+        XCTAssertTrue(log.isEmpty, "檔案不存在是正常情況，不該記成錯誤")
     }
 
-    func testSyncStateSurvivesAWriteReadCycle() throws {
-        try store.writeSyncState(SnapshotFixtures.syncState)
-        XCTAssertEqual(store.loadSyncState(), SnapshotFixtures.syncState)
+    func testSyncStateSurvivesAWriteReadCycle() async throws {
+        try await store.writeSyncState(SnapshotFixtures.syncState)
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state, SnapshotFixtures.syncState)
     }
 
-    func testUpdateSyncStateReadsModifiesAndWritesBack() throws {
-        try store.writeSyncState(SnapshotFixtures.syncState)
-        try store.updateSyncState { $0.failureState.consecutiveFailures += 1 }
-        XCTAssertEqual(store.loadSyncState().failureState.consecutiveFailures, 1)
-        XCTAssertEqual(store.loadSyncState().anchors, SnapshotFixtures.syncState.anchors, "其他欄位不該被動到")
+    func testUpdateSyncStateReadsModifiesAndWritesBack() async throws {
+        try await store.writeSyncState(SnapshotFixtures.syncState)
+        try await store.updateSyncState { $0.failureState.consecutiveFailures += 1 }
+
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state.failureState.consecutiveFailures, 1)
+        XCTAssertEqual(state.anchors, SnapshotFixtures.syncState.anchors, "其他欄位不該被動到")
     }
 
     /// 壞掉的同步狀態可以整份丟掉重建，不值得讓 App 崩潰。
-    func testCorruptSyncStateFallsBackToTheDefaultAndRecordsAnError() throws {
-        try store.prepareDirectories()
+    /// 這條同時證明 actor 內部的 recordError 自我呼叫不會死鎖。
+    func testCorruptSyncStateFallsBackToTheDefaultAndRecordsAnError() async throws {
+        try await store.prepareDirectories()
         try Data("{ 這不是 JSON".utf8).write(to: store.syncStateURL)
 
-        XCTAssertEqual(store.loadSyncState(), SyncState.initial)
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state, SyncState.initial)
 
-        let log = store.loadErrorLog()
+        let log = await store.loadErrorLog()
         XCTAssertEqual(log.count, 1)
         XCTAssertEqual(log.first?.category, .storage)
         XCTAssertTrue(log.first?.message.contains("sync_state.json") == true)
     }
 
-    func testWritingAfterCorruptionRepairsTheFile() throws {
-        try store.prepareDirectories()
+    func testWritingAfterCorruptionRepairsTheFile() async throws {
+        try await store.prepareDirectories()
         try Data("損毀".utf8).write(to: store.syncStateURL)
 
-        try store.writeDailySnapshot(SnapshotFixtures.full)
+        try await store.writeDailySnapshot(SnapshotFixtures.full)
 
-        XCTAssertEqual(store.loadSyncState().pendingUploads, [SnapshotFixtures.date("2026-08-05")])
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state.pendingUploads, [SnapshotFixtures.date("2026-08-05")])
     }
 
     // MARK: - 待上傳清單
 
-    func testWritingADailySnapshotQueuesThatDateForUpload() throws {
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-04"))
+    func testWritingADailySnapshotQueuesThatDateForUpload() async throws {
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-04"))
 
+        let state = await store.loadSyncState()
         XCTAssertEqual(
-            store.loadSyncState().pendingUploads,
+            state.pendingUploads,
             [SnapshotFixtures.date("2026-08-04"), SnapshotFixtures.date("2026-08-05")]
         )
     }
 
-    func testRewritingTheSameDayDoesNotDuplicateThePendingEntry() throws {
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
-        XCTAssertEqual(store.loadSyncState().pendingUploads, [SnapshotFixtures.date("2026-08-05")])
+    func testRewritingTheSameDayDoesNotDuplicateThePendingEntry() async throws {
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state.pendingUploads, [SnapshotFixtures.date("2026-08-05")])
     }
 
-    func testMarkingAnUploadCompletedRemovesOnlyThatDate() throws {
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-04"))
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+    func testMarkingAnUploadCompletedRemovesOnlyThatDate() async throws {
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-04"))
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
 
-        try store.markUploadCompleted(for: SnapshotFixtures.date("2026-08-04"))
+        try await store.markUploadCompleted(for: SnapshotFixtures.date("2026-08-04"))
 
-        XCTAssertEqual(store.loadSyncState().pendingUploads, [SnapshotFixtures.date("2026-08-05")])
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state.pendingUploads, [SnapshotFixtures.date("2026-08-05")])
     }
 
     /// 寫檔失敗時日期要留在佇列裡：能被看見、能被救，好過無聲漏掉一天。
-    func testAFailedDailyWriteLeavesTheDateQueued() throws {
-        try store.prepareDirectories()
-        try FileManager.default.removeItem(at: store.dailyDirectory)
-        // 在 Daily 該在的位置放一個普通檔案，之後任何寫入都會失敗。
-        try Data("不是目錄".utf8).write(to: store.dailyDirectory)
+    func testAFailedDailyWriteLeavesTheDateQueued() async throws {
+        try await makeDailyDirectoryUnwritable()
 
         let date = SnapshotFixtures.date("2026-08-05")
-        XCTAssertThrowsError(try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))) { error in
-            guard case StorageError.atomicWriteFailed = error else {
-                return XCTFail("預期 atomicWriteFailed，實際是 \(error)")
-            }
+        do {
+            try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+            XCTFail("預期寫入失敗")
+        } catch StorageError.atomicWriteFailed {
+            // 預期的錯誤
         }
 
-        XCTAssertEqual(store.loadSyncState().pendingUploads, [date])
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state.pendingUploads, [date])
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.dailyURL(for: date).path))
     }
 
     /// 排隊發生在寫檔之前，所以佇列裡出現檔案還不存在的日期是合法狀態。
-    func testQueueMayContainDatesWithoutAFileYet() throws {
-        try store.prepareDirectories()
-        try FileManager.default.removeItem(at: store.dailyDirectory)
-        try Data("不是目錄".utf8).write(to: store.dailyDirectory)
+    func testQueueMayContainDatesWithoutAFileYet() async throws {
+        try await makeDailyDirectoryUnwritable()
 
-        XCTAssertThrowsError(try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05")))
+        do {
+            try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+            XCTFail("預期寫入失敗")
+        } catch {
+            // 預期的錯誤
+        }
 
-        let queued = store.loadSyncState().pendingUploads
-        XCTAssertEqual(queued, [SnapshotFixtures.date("2026-08-05")])
-        XCTAssertThrowsError(try store.storedDailyDates(), "Daily 不是目錄時列出日期應拋錯，而不是假裝空的")
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state.pendingUploads, [SnapshotFixtures.date("2026-08-05")])
+
+        do {
+            _ = try await store.storedDailyDates()
+            XCTFail("Daily 不是目錄時列出日期應拋錯，而不是假裝空的")
+        } catch {
+            // 預期的錯誤
+        }
     }
 
-    func testMarkingAnUnknownDateIsHarmless() throws {
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
-        try store.markUploadCompleted(for: SnapshotFixtures.date("2020-01-01"))
-        XCTAssertEqual(store.loadSyncState().pendingUploads, [SnapshotFixtures.date("2026-08-05")])
+    func testMarkingAnUnknownDateIsHarmless() async throws {
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+        try await store.markUploadCompleted(for: SnapshotFixtures.date("2020-01-01"))
+
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state.pendingUploads, [SnapshotFixtures.date("2026-08-05")])
     }
 
     /// 上傳完成不該連帶把本機檔案刪掉。
-    func testMarkingAnUploadCompletedKeepsTheDailyFile() throws {
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
-        try store.markUploadCompleted(for: SnapshotFixtures.date("2026-08-05"))
-        XCTAssertEqual(try store.storedDailyDates(), [SnapshotFixtures.date("2026-08-05")])
+    func testMarkingAnUploadCompletedKeepsTheDailyFile() async throws {
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+        try await store.markUploadCompleted(for: SnapshotFixtures.date("2026-08-05"))
+
+        let dates = try await store.storedDailyDates()
+        XCTAssertEqual(dates, [SnapshotFixtures.date("2026-08-05")])
+    }
+
+    // MARK: - 跨 isolation domain
+
+    /// 這條測試在改成 actor 之前無法編譯：store 帶不進 detached task。
+    func testUsableFromADetachedTask() async throws {
+        let store = store!
+        let date = SnapshotFixtures.date("2026-08-05")
+
+        try await Task.detached {
+            try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+        }.value
+
+        let snapshot = try await Task.detached {
+            try await store.readDailySnapshot(for: date)
+        }.value
+
+        XCTAssertEqual(snapshot, SnapshotFixtures.emptyDay("2026-08-05"))
+        let state = await store.loadSyncState()
+        XCTAssertEqual(state.pendingUploads, [date])
+    }
+
+    /// 讀改寫是不可分割的，所以並行的寫入與退佇列不會互相蓋掉。
+    func testConcurrentWritesAndCompletionsDoNotLoseUpdates() async throws {
+        let store = store!
+        let firstBatch = (1...10).map { String(format: "2026-08-%02d", $0) }
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for day in firstBatch {
+                group.addTask { try await store.writeDailySnapshot(SnapshotFixtures.emptyDay(day)) }
+            }
+            try await group.waitForAll()
+        }
+
+        let queued = await store.loadSyncState().pendingUploads
+        XCTAssertEqual(queued.map(\.description), firstBatch, "十筆並行寫入一筆都不該掉")
+
+        // 第二輪：一邊退佇列一邊寫新的一天。每個操作碰的日期都不同，
+        // 所以不論交錯順序如何，最終集合都是唯一解。
+        let completed = Array(firstBatch.prefix(5))
+        let secondBatch = (11...15).map { String(format: "2026-08-%02d", $0) }
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for day in completed {
+                group.addTask { try await store.markUploadCompleted(for: SnapshotFixtures.date(day)) }
+            }
+            for day in secondBatch {
+                group.addTask { try await store.writeDailySnapshot(SnapshotFixtures.emptyDay(day)) }
+            }
+            try await group.waitForAll()
+        }
+
+        let expected = (Array(firstBatch.dropFirst(5)) + secondBatch).sorted()
+        let final = await store.loadSyncState().pendingUploads
+        XCTAssertEqual(final.map(\.description), expected)
     }
 
     // MARK: - Error log
 
-    func testErrorEntriesCarryTimestampCategoryAndMessage() {
-        store.recordError(category: .upload, message: "上傳失敗")
+    func testErrorEntriesCarryTimestampCategoryAndMessage() async {
+        await store.recordError(category: .upload, message: "上傳失敗")
 
-        let entry = store.loadErrorLog().first
+        let entry = await store.loadErrorLog().first
         XCTAssertEqual(entry?.category, .upload)
         XCTAssertEqual(entry?.message, "上傳失敗")
         XCTAssertEqual(entry?.timestamp.rawValue, "2026-08-05T21:24:03+08:00")
     }
 
-    func testErrorLogKeepsTheMostRecentTwoHundredEntries() {
+    func testErrorLogKeepsTheMostRecentTwoHundredEntries() async {
         for index in 0..<205 {
-            store.recordError(category: .sync, message: "entry \(index)")
+            await store.recordError(category: .sync, message: "entry \(index)")
             clock.advance(1)
         }
 
-        let entries = store.loadErrorLog()
+        let entries = await store.loadErrorLog()
         XCTAssertEqual(entries.count, ErrorLog.maximumEntries)
         XCTAssertEqual(entries.first?.message, "entry 5", "最舊的 5 筆應被丟棄")
         XCTAssertEqual(entries.last?.message, "entry 204")
     }
 
-    func testErrorLogAccumulatesAcrossCalls() {
-        store.recordError(category: .storage, message: "第一筆")
+    func testErrorLogAccumulatesAcrossCalls() async {
+        await store.recordError(category: .storage, message: "第一筆")
         clock.advance(60)
-        store.recordError(category: .sync, message: "第二筆")
+        await store.recordError(category: .sync, message: "第二筆")
 
-        XCTAssertEqual(store.loadErrorLog().map(\.message), ["第一筆", "第二筆"])
+        let entries = await store.loadErrorLog()
+        XCTAssertEqual(entries.map(\.message), ["第一筆", "第二筆"])
     }
 
     /// 損毀的 error log 不該連帶讓記錄錯誤這件事爆掉。
-    func testCorruptErrorLogIsReplacedOnTheNextWrite() throws {
-        try store.prepareDirectories()
+    func testCorruptErrorLogIsReplacedOnTheNextWrite() async throws {
+        try await store.prepareDirectories()
         try Data("不是 JSON".utf8).write(to: store.errorLogURL)
 
-        XCTAssertTrue(store.loadErrorLog().isEmpty)
-        store.recordError(category: .storage, message: "之後的紀錄")
-        XCTAssertEqual(store.loadErrorLog().map(\.message), ["之後的紀錄"])
+        let before = await store.loadErrorLog()
+        XCTAssertTrue(before.isEmpty)
+
+        await store.recordError(category: .storage, message: "之後的紀錄")
+
+        let after = await store.loadErrorLog()
+        XCTAssertEqual(after.map(\.message), ["之後的紀錄"])
     }
 
     // MARK: - 列出已存在日期
 
-    func testStoredDailyDatesAreListedOldestFirst() throws {
+    func testStoredDailyDatesAreListedOldestFirst() async throws {
         for day in ["2026-08-05", "2026-07-31", "2026-08-01"] {
-            try store.writeDailySnapshot(SnapshotFixtures.emptyDay(day))
+            try await store.writeDailySnapshot(SnapshotFixtures.emptyDay(day))
         }
 
-        XCTAssertEqual(
-            try store.storedDailyDates().map(\.description),
-            ["2026-07-31", "2026-08-01", "2026-08-05"]
-        )
+        let dates = try await store.storedDailyDates()
+        XCTAssertEqual(dates.map(\.description), ["2026-07-31", "2026-08-01", "2026-08-05"])
     }
 
-    func testStoredDailyDatesIgnoresUnrelatedFiles() throws {
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+    func testStoredDailyDatesIgnoresUnrelatedFiles() async throws {
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
         for name in ["notes.txt", "2026-13-40.json", ".2026-08-04.json.tmp", "._2026-08-03.json"] {
             try Data("x".utf8).write(to: store.dailyDirectory.appendingPathComponent(name))
         }
 
-        XCTAssertEqual(try store.storedDailyDates().map(\.description), ["2026-08-05"])
+        let dates = try await store.storedDailyDates()
+        XCTAssertEqual(dates.map(\.description), ["2026-08-05"])
     }
 
-    func testStoredDailyDatesIsEmptyBeforeAnythingIsWritten() throws {
-        XCTAssertEqual(try store.storedDailyDates(), [])
+    func testStoredDailyDatesIsEmptyBeforeAnythingIsWritten() async throws {
+        let dates = try await store.storedDailyDates()
+        XCTAssertEqual(dates, [])
     }
 
     // MARK: - 注入的根目錄
 
-    func testTwoStoresInDifferentDirectoriesDoNotInterfere() throws {
+    func testTwoStoresInDifferentDirectoriesDoNotInterfere() async throws {
         let otherRoot = root.appendingPathComponent("other", isDirectory: true)
         let clock = clock!
         let other = FileHealthDataStore(containerDirectory: otherRoot, now: { clock.now })
 
-        try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
+        try await store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
 
-        XCTAssertEqual(try other.storedDailyDates(), [])
-        XCTAssertEqual(other.loadSyncState(), SyncState.initial)
-        XCTAssertEqual(try store.storedDailyDates(), [SnapshotFixtures.date("2026-08-05")])
+        let otherDates = try await other.storedDailyDates()
+        XCTAssertEqual(otherDates, [])
+        let otherState = await other.loadSyncState()
+        XCTAssertEqual(otherState, SyncState.initial)
+
+        let dates = try await store.storedDailyDates()
+        XCTAssertEqual(dates, [SnapshotFixtures.date("2026-08-05")])
     }
 
     /// 正式環境的根目錄是 Documents。傳 `create: false` 只解析路徑，不動到真實目錄。
@@ -300,6 +402,13 @@ final class FileHealthDataStoreTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// 在 Daily 該在的位置放一個普通檔案，之後任何寫入都會失敗。
+    private func makeDailyDirectoryUnwritable() async throws {
+        try await store.prepareDirectories()
+        try FileManager.default.removeItem(at: store.dailyDirectory)
+        try Data("不是目錄".utf8).write(to: store.dailyDirectory)
+    }
 
     private func exists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path)

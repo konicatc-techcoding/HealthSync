@@ -3,22 +3,27 @@ import Foundation
 /// 以 `FileManager` 實作的儲存層。
 ///
 /// 根目錄由外部注入：正式環境傳 App 的 Documents 目錄，測試傳臨時目錄。
-public struct FileHealthDataStore: HealthDataStoring {
+///
+/// 是 `actor` 而不是 struct 加鎖：讀取層與同步流程都在背景 task 上跑，
+/// 而 `updateSyncState` 是讀改寫，沒有序列化就會掉更新。交給 actor 之後，
+/// 誤用會是編譯錯誤，而不是偶發且事後查不出來的資料遺失。
+///
+/// 每個方法本身不含 `await`，所以單次呼叫在 actor 內是一路跑完的，
+/// 不會被別的呼叫插進讀與寫之間。序列化只在同一個實例內成立，
+/// 見 `HealthDataStoring` 的保證範圍。
+public actor FileHealthDataStore: HealthDataStoring {
     /// 放置 `HealthData/` 的目錄；正式環境是 App 的 Documents。
     public let containerDirectory: URL
 
-    private let fileManager: FileManager
     private let timeZone: TimeZone
-    private let now: () -> Date
+    private let now: @Sendable () -> Date
 
     public init(
         containerDirectory: URL,
-        fileManager: FileManager = .default,
         timeZone: TimeZone = .current,
-        now: @escaping () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.containerDirectory = containerDirectory
-        self.fileManager = fileManager
         self.timeZone = timeZone
         self.now = now
     }
@@ -26,33 +31,36 @@ public struct FileHealthDataStore: HealthDataStoring {
     /// App 的 Documents 目錄，正式環境用它當 `containerDirectory`。
     ///
     /// - Parameter create: 目錄不存在時是否建立。測試傳 `false`，只解析路徑而不動到真實的 Documents。
-    public static func documentsDirectory(fileManager: FileManager = .default, create: Bool = true) throws -> URL {
-        try fileManager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: create)
+    public static func documentsDirectory(create: Bool = true) throws -> URL {
+        try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: create)
     }
 
     // MARK: - 路徑
+    //
+    // 全部由不可變的 containerDirectory 推導，所以標 nonisolated：
+    // 呼叫端不需要為了知道檔案在哪裡而 await。
 
-    public var healthDataDirectory: URL {
+    public nonisolated var healthDataDirectory: URL {
         containerDirectory.appendingPathComponent("HealthData", isDirectory: true)
     }
 
-    public var dailyDirectory: URL {
+    public nonisolated var dailyDirectory: URL {
         healthDataDirectory.appendingPathComponent("Daily", isDirectory: true)
     }
 
-    public var metadataDirectory: URL {
+    public nonisolated var metadataDirectory: URL {
         healthDataDirectory.appendingPathComponent("Metadata", isDirectory: true)
     }
 
-    public var syncStateURL: URL {
+    public nonisolated var syncStateURL: URL {
         metadataDirectory.appendingPathComponent("sync_state.json", isDirectory: false)
     }
 
-    public var errorLogURL: URL {
+    public nonisolated var errorLogURL: URL {
         metadataDirectory.appendingPathComponent("error_log.json", isDirectory: false)
     }
 
-    public func dailyURL(for date: CalendarDate) -> URL {
+    public nonisolated func dailyURL(for date: CalendarDate) -> URL {
         dailyDirectory.appendingPathComponent("\(date).json", isDirectory: false)
     }
 
@@ -78,13 +86,13 @@ public struct FileHealthDataStore: HealthDataStoring {
 
     public func readDailySnapshot(for date: CalendarDate) throws -> DailyHealthSnapshot? {
         let url = dailyURL(for: date)
-        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return try HealthJSON.decode(DailyHealthSnapshot.self, from: Data(contentsOf: url))
     }
 
     public func storedDailyDates() throws -> [CalendarDate] {
-        guard fileManager.fileExists(atPath: dailyDirectory.path) else { return [] }
-        let names = try fileManager.contentsOfDirectory(atPath: dailyDirectory.path)
+        guard FileManager.default.fileExists(atPath: dailyDirectory.path) else { return [] }
+        let names = try FileManager.default.contentsOfDirectory(atPath: dailyDirectory.path)
         return names.compactMap { name in
             // 開頭是點的一律略過：暫存檔與某些檔案系統留下的 `._` 副本都長這樣。
             guard !name.hasPrefix("."), name.hasSuffix(".json") else { return nil }
@@ -96,12 +104,15 @@ public struct FileHealthDataStore: HealthDataStoring {
     // MARK: - Sync state
 
     public func loadSyncState() -> SyncState {
-        guard fileManager.fileExists(atPath: syncStateURL.path) else { return .initial }
+        guard FileManager.default.fileExists(atPath: syncStateURL.path) else { return .initial }
         do {
             return try HealthJSON.decode(SyncState.self, from: Data(contentsOf: syncStateURL))
         } catch {
             // 壞掉的同步狀態可以整份丟掉重建：重跑一次全量同步就會補回來，
             // 為了它讓 App 崩潰完全不划算。
+            //
+            // 這裡直接呼叫同一個 actor 上的 recordError。兩者都是非 async 的
+            // isolated 方法，呼叫不離開 executor，所以不會死鎖。
             recordError(
                 category: .storage,
                 message: "sync_state.json 無法讀取或解碼，已回退為預設值：\(error)"
@@ -114,7 +125,7 @@ public struct FileHealthDataStore: HealthDataStoring {
         try writeAtomically(HealthJSON.encode(state), to: syncStateURL)
     }
 
-    public func updateSyncState(_ mutate: (inout SyncState) -> Void) throws {
+    public func updateSyncState(_ mutate: @Sendable (inout SyncState) -> Void) throws {
         var state = loadSyncState()
         mutate(&state)
         try writeSyncState(state)
@@ -137,7 +148,7 @@ public struct FileHealthDataStore: HealthDataStoring {
     }
 
     public func loadErrorLog() -> [ErrorLogEntry] {
-        guard fileManager.fileExists(atPath: errorLogURL.path),
+        guard FileManager.default.fileExists(atPath: errorLogURL.path),
               let data = try? Data(contentsOf: errorLogURL),
               let log = try? HealthJSON.decode(ErrorLog.self, from: data) else {
             // 這裡不記錯誤：記錯誤本身就要讀這份檔案，會無限遞迴。
@@ -162,19 +173,19 @@ public struct FileHealthDataStore: HealthDataStoring {
         let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         do {
             try data.write(to: temporary)
-            if fileManager.fileExists(atPath: url.path) {
-                _ = try fileManager.replaceItemAt(url, withItemAt: temporary)
+            if FileManager.default.fileExists(atPath: url.path) {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
             } else {
-                try fileManager.moveItem(at: temporary, to: url)
+                try FileManager.default.moveItem(at: temporary, to: url)
             }
         } catch {
-            try? fileManager.removeItem(at: temporary)
+            try? FileManager.default.removeItem(at: temporary)
             throw StorageError.atomicWriteFailed(path: url.path, underlying: "\(error)")
         }
     }
 
     private func createDirectoryIfNeeded(_ directory: URL) throws {
-        guard !fileManager.fileExists(atPath: directory.path) else { return }
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard !FileManager.default.fileExists(atPath: directory.path) else { return }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 }

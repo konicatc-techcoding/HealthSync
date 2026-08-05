@@ -1,6 +1,7 @@
 import XCTest
 @testable import HealthSyncCore
 
+@MainActor
 final class PreferencesTests: XCTestCase {
     func testDefaults() {
         let store = InMemoryPreferencesStore()
@@ -42,5 +43,58 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(store.syncIntervalMinutes, 15)
         XCTAssertFalse(store.isWiFiOnlyUploadEnabled)
         XCTAssertEqual(store.sourcePriority, ["Garmin Connect"])
+    }
+
+    // MARK: - 快照
+
+    func testSnapshotCapturesEveryPreference() {
+        let store = InMemoryPreferencesStore(
+            isAutomaticSyncEnabled: false,
+            syncIntervalMinutes: 15,
+            isWiFiOnlyUploadEnabled: false,
+            sourcePriority: ["Garmin Connect"]
+        )
+
+        let snapshot = store.snapshot()
+        XCTAssertFalse(snapshot.isAutomaticSyncEnabled)
+        XCTAssertEqual(snapshot.syncIntervalMinutes, 15)
+        XCTAssertFalse(snapshot.isWiFiOnlyUploadEnabled)
+        XCTAssertEqual(snapshot.sourcePriority, ["Garmin Connect"])
+    }
+
+    /// 快照是不可變的：之後改 store 不會回頭影響已經發出去的那一份。
+    func testSnapshotDoesNotTrackLaterEdits() {
+        let store = InMemoryPreferencesStore(syncIntervalMinutes: 60)
+        let snapshot = store.snapshot()
+
+        store.syncIntervalMinutes = 5
+
+        XCTAssertEqual(snapshot.syncIntervalMinutes, 60)
+        XCTAssertEqual(store.snapshot().syncIntervalMinutes, 5)
+    }
+
+    /// 背景工作拿的是快照，所以它必須跨得過 isolation domain。
+    func testSnapshotCrossesIsolationDomains() async {
+        let snapshot = InMemoryPreferencesStore(sourcePriority: ["iPhone"]).snapshot()
+
+        let received = await Task.detached { snapshot }.value
+
+        XCTAssertEqual(received, snapshot)
+        XCTAssertEqual(received.sourcePriority, ["iPhone"])
+    }
+
+    func testSnapshotDefaultsMatchTheFactoryValues() {
+        XCTAssertEqual(PreferencesSnapshot.defaults, InMemoryPreferencesStore().snapshot())
+    }
+
+    func testAStoreCanBeSeededFromASnapshot() {
+        let snapshot = PreferencesSnapshot(
+            isAutomaticSyncEnabled: false,
+            syncIntervalMinutes: 15,
+            isWiFiOnlyUploadEnabled: false,
+            sourcePriority: ["Garmin Connect"]
+        )
+
+        XCTAssertEqual(InMemoryPreferencesStore(snapshot).snapshot(), snapshot)
     }
 }
