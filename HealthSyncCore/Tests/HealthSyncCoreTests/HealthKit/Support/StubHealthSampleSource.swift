@@ -53,7 +53,7 @@ actor StubHealthSampleSource: HealthSampleSource {
         let batches = scripted[type] ?? []
         let index = cursors[type, default: 0]
         guard index < batches.count else {
-            return HealthSourceBatch(payload: .quantity([]), anchor: anchor, hasMore: false)
+            return HealthSourceBatch(payload: .quantity([]), rawCount: 0, anchor: anchor, hasMore: false)
         }
         cursors[type] = index + 1
         return batches[index]
@@ -118,10 +118,12 @@ enum SampleBuilder {
     static func batch(
         _ samples: [QuantitySample],
         anchor: String?,
-        hasMore: Bool = false
+        hasMore: Bool = false,
+        rawCount: Int? = nil
     ) -> HealthSourceBatch {
         HealthSourceBatch(
             payload: .quantity(samples),
+            rawCount: rawCount ?? samples.count,
             anchor: anchor.map { HealthQueryAnchor(rawValue: $0) },
             hasMore: hasMore
         )
