@@ -161,15 +161,42 @@ final class HealthSampleReaderTests: XCTestCase {
         XCTAssertEqual(result.anchors[.stepCount], HealthQueryAnchor(rawValue: "second"))
     }
 
-    /// 來源回空批卻說還有更多時要停下來，不能問到天荒地老。
+    /// 來源真的回 0 筆卻說還有更多時要停下來，不能問到天荒地老。
     func testAnEmptyBatchEndsTheLoopEvenIfTheSourceClaimsMore() async throws {
         let source = StubHealthSampleSource(scripted: [
-            .stepCount: [SampleBuilder.batch([], anchor: "a", hasMore: true)]
+            .stepCount: [SampleBuilder.batch([], anchor: "a", hasMore: true, rawCount: 0)]
         ])
 
         let result = try await reader(source: source).read()
 
         XCTAssertEqual(result.sampleCounts[.stepCount], 0)
+        let stepCalls = await source.calls.filter { $0.type == .stepCount }
+        XCTAssertEqual(stepCalls.count, 1, "原始筆數為 0 就該停")
+    }
+
+    /// 翻譯全數失敗的批次（原始筆數滿、payload 為空）不該讓讀取提早收工：
+    /// 來源明明說還有資料，該繼續往下讀。
+    func testATranslationEmptyBatchDoesNotEndTheLoop() async throws {
+        let source = StubHealthSampleSource(scripted: [
+            .stepCount: [
+                // 原始 1 筆、翻譯後 0 筆、還有更多——compactMap 全丟的形狀。
+                SampleBuilder.batch([], anchor: "a1", hasMore: true, rawCount: 1),
+                SampleBuilder.batch(
+                    [SampleBuilder.quantity(from: "2026-08-03T08:00:00+08:00", to: "2026-08-03T08:10:00+08:00")],
+                    anchor: "a2",
+                    hasMore: false
+                )
+            ]
+        ])
+        let reader = reader(source: source, batchLimit: 1)
+
+        let result = try await reader.read()
+
+        let stepCalls = await source.calls.filter { $0.type == .stepCount }
+        XCTAssertEqual(stepCalls.count, 2, "空 payload 但原始筆數非零，應繼續讀下一批")
+        XCTAssertEqual(result.sampleCounts[.stepCount], 1, "第二批的樣本要被讀到")
+        XCTAssertEqual(result.anchors[.stepCount], HealthQueryAnchor(rawValue: "a2"))
+        XCTAssertEqual(result.affectedDates.map(\.description).sorted(), ["2026-08-03"])
     }
 
     // MARK: - anchor 重設（AC-9）

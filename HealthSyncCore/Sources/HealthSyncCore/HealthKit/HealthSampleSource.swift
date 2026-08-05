@@ -14,13 +14,20 @@ public struct HealthQueryAnchor: Hashable, Sendable, Codable {
 /// 讀取層向下游要一批樣本時拿到的東西。
 public struct HealthSourceBatch: Hashable, Sendable {
     public let payload: HealthSampleBatchPayload
+    /// 來源這一批實際回傳的樣本數，**翻譯前**的數字。
+    ///
+    /// 與 `payload.count` 是兩回事：翻譯失敗的樣本會被丟掉，payload 可能比較少。
+    /// 迴圈要不要繼續讀必須看這個數字——用翻譯後的數字判斷，
+    /// 系統性翻譯失敗會讓讀取在還有資料時提早收工。
+    public let rawCount: Int
     /// 讀到這一批之後的新 anchor。讀取層不持久化它，原樣往上交。
     public let anchor: HealthQueryAnchor?
     /// 這個型別是否還有更多樣本沒讀完。
     public let hasMore: Bool
 
-    public init(payload: HealthSampleBatchPayload, anchor: HealthQueryAnchor?, hasMore: Bool) {
+    public init(payload: HealthSampleBatchPayload, rawCount: Int, anchor: HealthQueryAnchor?, hasMore: Bool) {
         self.payload = payload
+        self.rawCount = rawCount
         self.anchor = anchor
         self.hasMore = hasMore
     }
@@ -35,6 +42,11 @@ public enum HealthSampleSourceError: Error, Equatable {
     case anchorRejected
     /// 這個實作不支援該型別。
     case unsupportedType(HealthSampleTypeIdentifier)
+    /// 查詢下界無法轉成時間點。
+    ///
+    /// 靜默略過下界的話，查詢會退化成無下界的全歷史讀取——固定起點失效，
+    /// 而且失效的方向是「讀更多」而不是報錯。這種失效必須是明確的錯。
+    case invalidStartDate(CalendarDate)
 }
 
 /// 原始樣本的來源。

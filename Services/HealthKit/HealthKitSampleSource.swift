@@ -44,8 +44,13 @@ actor HealthKitSampleSource: HealthSampleSource {
         }
 
         let decodedAnchor = try Self.decodeAnchor(anchor)
+        // 下界解析不出來就拋錯，絕不把 nil 傳進 predicate：
+        // 無下界的查詢會靜默讀取全部歷史，固定起點等於失效。
+        guard let lowerBound = startDate.startOfDay(in: timeZone) else {
+            throw HealthSampleSourceError.invalidStartDate(startDate)
+        }
         let predicate = HKQuery.predicateForSamples(
-            withStart: startDate.startOfDay(in: timeZone),
+            withStart: lowerBound,
             end: nil,
             options: [.strictStartDate]
         )
@@ -67,6 +72,7 @@ actor HealthKitSampleSource: HealthSampleSource {
                 continuation.resume(
                     returning: HealthSourceBatch(
                         payload: Self.payload(for: type, samples: samples),
+                        rawCount: samples.count,
                         anchor: Self.encodeAnchor(newAnchor),
                         hasMore: samples.count >= limit
                     )
@@ -117,7 +123,11 @@ actor HealthKitSampleSource: HealthSampleSource {
         case .heartRate, .restingHeartRate, .respiratoryRate: return HKUnit.count().unitDivided(by: .minute())
         case .heartRateVariabilitySDNN: return .secondUnit(with: .milli)
         case .oxygenSaturation, .bodyFatPercentage: return .percent()
-        case .vo2Max: return HKUnit(from: "ml/kg*min")
+        // 明確組合 mL/(kg·min)。不用字串形式的單位解析：
+        // 那是左結合的，"ml/kg*min" 可能被讀成 (ml/kg)*min，與正確單位差了 min²。
+        case .vo2Max:
+            return HKUnit.literUnit(with: .milli)
+                .unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .minute()))
         case .bodyMass: return .gramUnit(with: .kilo)
         case .sleepAnalysis, .workout: return nil
         }

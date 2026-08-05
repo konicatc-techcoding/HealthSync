@@ -138,9 +138,11 @@ public actor HealthSampleReader {
                     )
                 )
 
-                // 空批還說有更多的話就停：那多半是來源實作出錯，
+                // 續讀與否看「原始筆數」而不是翻譯後的 payload：翻譯失敗的樣本
+                // 會被丟掉，payload 為空不代表來源沒資料，用它判斷會提早收工。
+                // 原始筆數為 0 卻說還有更多的批次則要停——那是來源實作出錯，
                 // 繼續問下去只會變成無限迴圈。
-                guard batch.hasMore, batch.payload.count > 0 else { break reading }
+                guard batch.hasMore, batch.rawCount > 0 else { break reading }
             }
 
             counts[type] = count
