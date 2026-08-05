@@ -13,3 +13,34 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run HealthSyncCore tests
         run: swift test --package-path HealthSyncCore
+
+  # 只 build 不 test：模擬器啟動是這條路上最不穩定的環節，
+  # 而我們要擋的是「App target 連編都編不過」這種錯，編譯就夠了。
+  #
+  # Xcode 版本刻意不釘，先接受 runner image 換版帶來的雜訊。
+  # 要把這個 job 提升為 required status check 之前，必須先釘住 Xcode 版本
+  # （例如 `sudo xcode-select -s /Applications/Xcode_26.app`）：
+  # 未釘版本 + required 的組合會在 GitHub 更換 image 時卡住所有人的合併，
+  # 而那個失敗跟任何人的改動都無關。
+  app-build:
+    name: app-build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record toolchain
+        run: |
+          echo "Runner image: $ImageOS $ImageVersion"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      # .xcodeproj 不進版控，真實來源是 project.yml。
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build app target
+        run: |
+          xcodebuild build \
+            -project HealthSync.xcodeproj \
+            -scheme HealthSync \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
