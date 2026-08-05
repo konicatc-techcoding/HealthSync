@@ -105,6 +105,21 @@ final class DailyHealthSnapshotCodingTests: XCTestCase {
         XCTAssertEqual(SleepSummary.empty.attribution, "bedtime_date")
     }
 
+    /// 被竄改的 `attribution` 不該被吃進來：解碼與重新編碼都必須回到 `bedtime_date`。
+    func testTamperedAttributionIsIgnoredOnDecodeAndReencode() throws {
+        let tampered = String(decoding: try Fixture.json("daily_full"), as: UTF8.self)
+            .replacingOccurrences(of: "\"bedtime_date\"", with: "\"wake_date\"")
+        XCTAssertTrue(tampered.contains("\"wake_date\""), "測試資料沒被竄改到")
+
+        let decoded = try HealthJSON.decode(DailyHealthSnapshot.self, from: Data(tampered.utf8))
+        XCTAssertEqual(decoded.sleep.attribution, "bedtime_date")
+
+        let reencoded = try HealthJSON.encode(decoded)
+        XCTAssertEqual(decoded, SnapshotFixtures.full)
+        XCTAssertEqual(reencoded, try Fixture.json("daily_full"))
+        XCTAssertFalse(String(decoding: reencoded, as: UTF8.self).contains("wake_date"))
+    }
+
     func testWorkoutContract() throws {
         let object = try Fixture.object("daily_full")
         let workout = (object["workouts"] as? [[String: Any]])?.first
