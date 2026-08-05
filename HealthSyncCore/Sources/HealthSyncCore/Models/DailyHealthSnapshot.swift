@@ -212,7 +212,10 @@ public struct SleepSummary: Codable, Hashable, Sendable {
     public static let bedtimeDateAttribution = "bedtime_date"
 
     /// 明示歸屬規則，避免消費端猜測跨夜睡眠算在哪一天。
-    public let attribution: String
+    ///
+    /// 常數而非可設定的屬性：有初始值的 `let` 會被排除在 Codable 合成之外，
+    /// 所以建構與解碼兩條路都寫不進別的值，歸屬規則不會被靜默改掉。
+    public let attribution = SleepSummary.bedtimeDateAttribution
     public let start: ISO8601Timestamp?
     public let end: ISO8601Timestamp?
     public let timeInBedMinutes: Double?
@@ -221,7 +224,6 @@ public struct SleepSummary: Codable, Hashable, Sendable {
     public let sources: [String]
 
     public init(
-        attribution: String = SleepSummary.bedtimeDateAttribution,
         start: ISO8601Timestamp? = nil,
         end: ISO8601Timestamp? = nil,
         timeInBedMinutes: Double? = nil,
@@ -229,7 +231,6 @@ public struct SleepSummary: Codable, Hashable, Sendable {
         stagesMinutes: SleepStages = .empty,
         sources: [String] = []
     ) {
-        self.attribution = attribution
         self.start = start
         self.end = end
         self.timeInBedMinutes = timeInBedMinutes
