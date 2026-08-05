@@ -11,6 +11,11 @@ public protocol HealthDataStoring {
     /// 完整覆寫某一天的 JSON，並把該日期排進待上傳清單。
     ///
     /// 對應 dirty-day 整日重算模型：不做任何合併，新的內容就是那天的全部。
+    ///
+    /// 排隊發生在寫檔之前，兩者是各自獨立的原子寫入。因此 `pending_uploads`
+    /// 可能包含檔案尚不存在的日期——寫檔失敗、或 App 在兩步之間被系統終止時。
+    /// 上傳端必須容忍這種情況：把該日期退出佇列，或觸發那天重算，
+    /// 而不是把它當成錯誤。反過來的順序會讓那一天無聲地永遠不被上傳。
     func writeDailySnapshot(_ snapshot: DailyHealthSnapshot) throws
 
     /// 讀取某一天的 JSON；檔案不存在時回傳 `nil`。
