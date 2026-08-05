@@ -1,0 +1,18 @@
+{
+  "anchors" : {
+    "HKCategoryTypeIdentifierSleepAnalysis" : "YW5jaG9yLXNsZWVw",
+    "HKQuantityTypeIdentifierStepCount" : "YW5jaG9yLXN0ZXBz"
+  },
+  "backfill_start_date" : "2025-08-05",
+  "failure_state" : {
+    "consecutive_failures" : 0,
+    "last_notified_at" : null
+  },
+  "last_successful_sync_at" : "2026-08-05T21:14:31+08:00",
+  "last_sync_started_at" : "2026-08-05T21:14:03+08:00",
+  "pending_uploads" : [
+    "2026-08-04",
+    "2026-08-05"
+  ],
+  "schema_version" : "1.0"
+}
