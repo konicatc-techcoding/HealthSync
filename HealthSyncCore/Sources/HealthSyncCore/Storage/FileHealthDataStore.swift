@@ -24,8 +24,10 @@ public struct FileHealthDataStore: HealthDataStoring {
     }
 
     /// App 的 Documents 目錄，正式環境用它當 `containerDirectory`。
-    public static func documentsDirectory(fileManager: FileManager = .default) throws -> URL {
-        try fileManager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    ///
+    /// - Parameter create: 目錄不存在時是否建立。測試傳 `false`，只解析路徑而不動到真實的 Documents。
+    public static func documentsDirectory(fileManager: FileManager = .default, create: Bool = true) throws -> URL {
+        try fileManager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: create)
     }
 
     // MARK: - 路徑
@@ -62,12 +64,16 @@ public struct FileHealthDataStore: HealthDataStoring {
     // MARK: - Daily JSON
 
     public func writeDailySnapshot(_ snapshot: DailyHealthSnapshot) throws {
-        try writeAtomically(HealthJSON.encode(snapshot), to: dailyURL(for: snapshot.date))
+        // 先排隊再寫檔。兩個寫入各自原子，但合起來不是，所以順序決定了
+        // 崩在中間時會壞成什麼樣：反過來寫的話，檔案落地了卻沒進佇列，
+        // 那一天就永遠不會被上傳，而且沒有任何地方看得出來。這個順序的
+        // 失敗後果是「佇列裡有一天但檔案還不在」，上傳端看得到也救得回來。
         try updateSyncState { state in
             guard !state.pendingUploads.contains(snapshot.date) else { return }
             state.pendingUploads.append(snapshot.date)
             state.pendingUploads.sort()
         }
+        try writeAtomically(HealthJSON.encode(snapshot), to: dailyURL(for: snapshot.date))
     }
 
     public func readDailySnapshot(for date: CalendarDate) throws -> DailyHealthSnapshot? {

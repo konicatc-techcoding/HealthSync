@@ -168,6 +168,37 @@ final class FileHealthDataStoreTests: XCTestCase {
         XCTAssertEqual(store.loadSyncState().pendingUploads, [SnapshotFixtures.date("2026-08-05")])
     }
 
+    /// 寫檔失敗時日期要留在佇列裡：能被看見、能被救，好過無聲漏掉一天。
+    func testAFailedDailyWriteLeavesTheDateQueued() throws {
+        try store.prepareDirectories()
+        try FileManager.default.removeItem(at: store.dailyDirectory)
+        // 在 Daily 該在的位置放一個普通檔案，之後任何寫入都會失敗。
+        try Data("不是目錄".utf8).write(to: store.dailyDirectory)
+
+        let date = SnapshotFixtures.date("2026-08-05")
+        XCTAssertThrowsError(try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))) { error in
+            guard case StorageError.atomicWriteFailed = error else {
+                return XCTFail("預期 atomicWriteFailed，實際是 \(error)")
+            }
+        }
+
+        XCTAssertEqual(store.loadSyncState().pendingUploads, [date])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.dailyURL(for: date).path))
+    }
+
+    /// 排隊發生在寫檔之前，所以佇列裡出現檔案還不存在的日期是合法狀態。
+    func testQueueMayContainDatesWithoutAFileYet() throws {
+        try store.prepareDirectories()
+        try FileManager.default.removeItem(at: store.dailyDirectory)
+        try Data("不是目錄".utf8).write(to: store.dailyDirectory)
+
+        XCTAssertThrowsError(try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05")))
+
+        let queued = store.loadSyncState().pendingUploads
+        XCTAssertEqual(queued, [SnapshotFixtures.date("2026-08-05")])
+        XCTAssertThrowsError(try store.storedDailyDates(), "Daily 不是目錄時列出日期應拋錯，而不是假裝空的")
+    }
+
     func testMarkingAnUnknownDateIsHarmless() throws {
         try store.writeDailySnapshot(SnapshotFixtures.emptyDay("2026-08-05"))
         try store.markUploadCompleted(for: SnapshotFixtures.date("2020-01-01"))
@@ -262,9 +293,9 @@ final class FileHealthDataStoreTests: XCTestCase {
         XCTAssertEqual(try store.storedDailyDates(), [SnapshotFixtures.date("2026-08-05")])
     }
 
-    /// 正式環境的根目錄是 Documents，不是被測試污染過的臨時目錄。
+    /// 正式環境的根目錄是 Documents。傳 `create: false` 只解析路徑，不動到真實目錄。
     func testDocumentsDirectoryIsResolvable() throws {
-        let documents = try FileHealthDataStore.documentsDirectory()
+        let documents = try FileHealthDataStore.documentsDirectory(create: false)
         XCTAssertTrue(documents.path.hasSuffix("Documents"))
     }
 
