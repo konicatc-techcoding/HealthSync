@@ -6,11 +6,17 @@ options:
   deploymentTarget:
     iOS: "18.0"
 
+packages:
+  HealthSyncCore:
+    path: HealthSyncCore
+
 targets:
   HealthSync:
     type: application
     platform: iOS
     deploymentTarget: "18.0"
+    dependencies:
+      - package: HealthSyncCore
     sources:
       - path: App
         excludes:
