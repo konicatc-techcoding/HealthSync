@@ -146,6 +146,16 @@ enum SnapshotFixtures {
         )
     }
 
+    /// 指定日期、完全沒有資料的一天，供儲存層測試組出多天資料。
+    static func emptyDay(_ raw: String) -> DailyHealthSnapshot {
+        DailyHealthSnapshot.empty(
+            date: date(raw),
+            generatedAt: timestamp("\(raw)T00:05:00+08:00"),
+            timezone: "Asia/Taipei",
+            utcOffsetSeconds: 28800
+        )
+    }
+
     /// 各欄位都有值的同步狀態，對應 `sync_state.json`。
     static var syncState: SyncState {
         SyncState(
