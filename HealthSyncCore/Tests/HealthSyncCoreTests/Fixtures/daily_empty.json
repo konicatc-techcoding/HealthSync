@@ -1,0 +1,157 @@
+{
+  "activity" : {
+    "active_energy" : {
+      "by_source" : [
+
+      ],
+      "sources" : [
+
+      ],
+      "unit" : "kcal",
+      "value" : null
+    },
+    "exercise_minutes" : {
+      "by_source" : [
+
+      ],
+      "sources" : [
+
+      ],
+      "unit" : "min",
+      "value" : null
+    },
+    "steps" : {
+      "by_source" : [
+
+      ],
+      "sources" : [
+
+      ],
+      "unit" : "count",
+      "value" : null
+    },
+    "walking_running_distance" : {
+      "by_source" : [
+
+      ],
+      "sources" : [
+
+      ],
+      "unit" : "m",
+      "value" : null
+    }
+  },
+  "body" : {
+    "body_fat_percentage" : {
+      "sources" : [
+
+      ],
+      "unit" : "%",
+      "value" : null
+    },
+    "weight" : {
+      "sources" : [
+
+      ],
+      "unit" : "kg",
+      "value" : null
+    }
+  },
+  "date" : "2026-08-06",
+  "generated_at" : "2026-08-06T00:05:00+08:00",
+  "heart" : {
+    "blood_oxygen" : {
+      "avg" : null,
+      "max" : null,
+      "median" : null,
+      "min" : null,
+      "p10" : null,
+      "p90" : null,
+      "sample_count" : null,
+      "sources" : [
+
+      ],
+      "unit" : "%"
+    },
+    "heart_rate" : {
+      "avg" : null,
+      "max" : null,
+      "median" : null,
+      "min" : null,
+      "p10" : null,
+      "p90" : null,
+      "sample_count" : null,
+      "sources" : [
+
+      ],
+      "unit" : "count/min"
+    },
+    "hrv_sdnn" : {
+      "avg" : null,
+      "max" : null,
+      "median" : null,
+      "min" : null,
+      "p10" : null,
+      "p90" : null,
+      "sample_count" : null,
+      "sources" : [
+
+      ],
+      "unit" : "ms"
+    },
+    "respiratory_rate" : {
+      "avg" : null,
+      "max" : null,
+      "median" : null,
+      "min" : null,
+      "p10" : null,
+      "p90" : null,
+      "sample_count" : null,
+      "sources" : [
+
+      ],
+      "unit" : "count/min"
+    },
+    "resting_heart_rate" : {
+      "sources" : [
+
+      ],
+      "unit" : "count/min",
+      "value" : null
+    },
+    "vo2_max" : {
+      "sources" : [
+
+      ],
+      "unit" : "mL/min·kg",
+      "value" : null
+    }
+  },
+  "schema_version" : "1.0",
+  "sleep" : {
+    "asleep_min" : null,
+    "attribution" : "bedtime_date",
+    "end" : null,
+    "sources" : [
+
+    ],
+    "stages_min" : {
+      "awake" : null,
+      "core" : null,
+      "deep" : null,
+      "rem" : null,
+      "unspecified" : null
+    },
+    "start" : null,
+    "time_in_bed_min" : null
+  },
+  "source" : "Apple Health",
+  "source_priority" : [
+
+  ],
+  "timezone" : "Asia/Taipei",
+  "utc_offset_seconds" : 28800,
+  "workouts" : [
+
+  ]
+}

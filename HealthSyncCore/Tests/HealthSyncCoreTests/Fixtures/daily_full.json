@@ -1,0 +1,187 @@
+{
+  "activity" : {
+    "active_energy" : {
+      "by_source" : [
+
+      ],
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "kcal",
+      "value" : 512.3
+    },
+    "exercise_minutes" : {
+      "by_source" : [
+
+      ],
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "min",
+      "value" : 42
+    },
+    "steps" : {
+      "by_source" : [
+        {
+          "name" : "Garmin Connect",
+          "value" : 8432
+        },
+        {
+          "name" : "iPhone",
+          "value" : 7980
+        }
+      ],
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "count",
+      "value" : 8432
+    },
+    "walking_running_distance" : {
+      "by_source" : [
+
+      ],
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "m",
+      "value" : 6120.5
+    }
+  },
+  "body" : {
+    "body_fat_percentage" : {
+      "sources" : [
+
+      ],
+      "unit" : "%",
+      "value" : null
+    },
+    "weight" : {
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "kg",
+      "value" : 72.4
+    }
+  },
+  "date" : "2026-08-05",
+  "generated_at" : "2026-08-05T21:14:03+08:00",
+  "heart" : {
+    "blood_oxygen" : {
+      "avg" : 96.8,
+      "max" : 99,
+      "median" : 97,
+      "min" : 92,
+      "p10" : 94,
+      "p90" : 98,
+      "sample_count" : 140,
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "%"
+    },
+    "heart_rate" : {
+      "avg" : 68.2,
+      "max" : 141,
+      "median" : 65,
+      "min" : 48,
+      "p10" : 54,
+      "p90" : 96,
+      "sample_count" : 812,
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "count/min"
+    },
+    "hrv_sdnn" : {
+      "avg" : 42.1,
+      "max" : 88,
+      "median" : 40,
+      "min" : 21,
+      "p10" : 27,
+      "p90" : 61,
+      "sample_count" : 96,
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "ms"
+    },
+    "respiratory_rate" : {
+      "avg" : 14.2,
+      "max" : 19,
+      "median" : 14,
+      "min" : 11,
+      "p10" : 12,
+      "p90" : 17,
+      "sample_count" : 88,
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "count/min"
+    },
+    "resting_heart_rate" : {
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "count/min",
+      "value" : 51
+    },
+    "vo2_max" : {
+      "sources" : [
+        "Garmin Connect"
+      ],
+      "unit" : "mL/min·kg",
+      "value" : 44.2
+    }
+  },
+  "schema_version" : "1.0",
+  "sleep" : {
+    "asleep_min" : 412,
+    "attribution" : "bedtime_date",
+    "end" : "2026-08-06T07:12:00+08:00",
+    "sources" : [
+      "Garmin Connect"
+    ],
+    "stages_min" : {
+      "awake" : 39,
+      "core" : 245,
+      "deep" : 79,
+      "rem" : 88,
+      "unspecified" : 0
+    },
+    "start" : "2026-08-05T23:41:00+08:00",
+    "time_in_bed_min" : 451
+  },
+  "source" : "Apple Health",
+  "source_priority" : [
+    "Garmin Connect",
+    "iPhone"
+  ],
+  "timezone" : "Asia/Taipei",
+  "utc_offset_seconds" : 28800,
+  "workouts" : [
+    {
+      "active_energy" : {
+        "unit" : "kcal",
+        "value" : 480.2
+      },
+      "avg_heart_rate" : {
+        "unit" : "count/min",
+        "value" : 152.1
+      },
+      "distance" : {
+        "unit" : "m",
+        "value" : 8021.4
+      },
+      "duration_min" : 47.5,
+      "end" : "2026-08-05T06:49:30+08:00",
+      "max_heart_rate" : {
+        "unit" : "count/min",
+        "value" : 178
+      },
+      "source" : "Garmin Connect",
+      "start" : "2026-08-05T06:02:00+08:00",
+      "type" : "running"
+    }
+  ]
+}

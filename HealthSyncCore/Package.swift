@@ -17,7 +17,8 @@ let package = Package(
         .target(name: "HealthSyncCore"),
         .testTarget(
             name: "HealthSyncCoreTests",
-            dependencies: ["HealthSyncCore"]
+            dependencies: ["HealthSyncCore"],
+            resources: [.copy("Fixtures")]
         )
     ]
 )
