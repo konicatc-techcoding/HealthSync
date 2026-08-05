@@ -3,25 +3,35 @@ import SwiftUI
 
 @main
 struct HealthSyncApp: App {
-    init() {
-        HealthSyncApp.prepareStorage()
-    }
+    /// 全 App 唯一的儲存層實例。
+    ///
+    /// actor 的序列化只在同一個實例內成立，所以實例所有權必須釘在這裡：
+    /// 誰想用就自己 new 一個的話，兩個實例會對著同一個目錄互踩，保證形同虛設。
+    private let store = FileHealthDataStore(containerDirectory: HealthSyncApp.containerDirectory)
 
     var body: some Scene {
         WindowGroup {
             RootView()
+                .environment(\.healthDataStore, store)
         }
     }
 
-    /// 啟動時就把 `HealthData/` 的目錄結構備好，
-    /// 使用者才能在「檔案」App 裡看到它，而不是等到第一次同步之後才憑空出現。
-    private static func prepareStorage() {
-        do {
-            let store = FileHealthDataStore(containerDirectory: try FileHealthDataStore.documentsDirectory())
-            try store.prepareDirectories()
-        } catch {
-            // 連目錄都建不起來時沒有地方可以記錄——error log 自己也在那個目錄底下。
-            // 讓 App 照常啟動，後續每次寫入會各自回報失敗。
-        }
+    private static var containerDirectory: URL {
+        // 解析不到 Documents 代表沙盒異常。退回暫存目錄讓 App 仍能啟動，
+        // 建目錄的結果會在 RootView 上顯示，不會靜默無事。
+        (try? FileHealthDataStore.documentsDirectory())
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    }
+}
+
+private struct HealthDataStoreKey: EnvironmentKey {
+    static let defaultValue: (any HealthDataStoring)? = nil
+}
+
+extension EnvironmentValues {
+    /// 由 App 建立、往下傳遞的唯一儲存層實例。
+    var healthDataStore: (any HealthDataStoring)? {
+        get { self[HealthDataStoreKey.self] }
+        set { self[HealthDataStoreKey.self] = newValue }
     }
 }
