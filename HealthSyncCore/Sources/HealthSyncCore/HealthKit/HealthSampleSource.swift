@@ -1,0 +1,68 @@
+import Foundation
+
+/// HealthKit 的 anchor，對 Core 而言是不透明的字串。
+///
+/// 以 base64 字串保存，`sync_state.json` 的 `anchors` 直接存這個值。
+public struct HealthQueryAnchor: Hashable, Sendable, Codable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+}
+
+/// 讀取層向下游要一批樣本時拿到的東西。
+public struct HealthSourceBatch: Hashable, Sendable {
+    public let payload: HealthSampleBatchPayload
+    /// 讀到這一批之後的新 anchor。讀取層不持久化它，原樣往上交。
+    public let anchor: HealthQueryAnchor?
+    /// 這個型別是否還有更多樣本沒讀完。
+    public let hasMore: Bool
+
+    public init(payload: HealthSampleBatchPayload, anchor: HealthQueryAnchor?, hasMore: Bool) {
+        self.payload = payload
+        self.anchor = anchor
+        self.hasMore = hasMore
+    }
+}
+
+/// 樣本來源的錯誤。
+public enum HealthSampleSourceError: Error, Equatable {
+    /// HealthKit 不接受這個 anchor（例如資料庫被重建過）。
+    ///
+    /// 讀取層收到它時會重設 anchor 從起始日重讀，所以 adapter 該回報這個錯，
+    /// 而不是把它翻譯成「讀到 0 筆」——那會讓上層以為那段期間真的沒有資料。
+    case anchorRejected
+    /// 這個實作不支援該型別。
+    case unsupportedType(HealthSampleTypeIdentifier)
+}
+
+/// 原始樣本的來源。
+///
+/// 實作在 App 端（`Services/HealthKit/`），因為只有那裡能 import HealthKit。
+/// 這個 protocol 的存在就是為了讓 Core 的邏輯能用假來源測試——
+/// CI 不 build App target，寫在那邊的判斷等於沒有測試網。
+public protocol HealthSampleSource: Sendable {
+    /// 請求授權。只請求讀取，永遠不請求寫入。
+    func requestReadAuthorization() async throws
+
+    /// 授權對話是否已經跑完。
+    ///
+    /// 這與「讀到幾筆」是兩件獨立的事：對話跑完但使用者拒絕某個型別時，
+    /// 那個型別會回 0 筆，而 0 筆本身不代表任何結論。
+    func hasCompletedAuthorizationRequest() async throws -> Bool
+
+    /// 讀一批樣本。
+    ///
+    /// - Parameters:
+    ///   - type: 要讀的型別。
+    ///   - startDate: 查詢下界；`anchor` 為 nil 時從這一天開始全量讀。
+    ///   - anchor: 上次的游標，第一次讀傳 nil。
+    ///   - limit: 這一批最多幾筆。
+    func readBatch(
+        type: HealthSampleTypeIdentifier,
+        since startDate: CalendarDate,
+        anchor: HealthQueryAnchor?,
+        limit: Int
+    ) async throws -> HealthSourceBatch
+}
