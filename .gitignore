@@ -9,3 +9,6 @@
 DerivedData/
 *.xcuserstate
 xcuserdata/
+
+# XcodeGen 生成物；真實來源是 project.yml 的 entitlements.properties
+App/HealthSync.entitlements
