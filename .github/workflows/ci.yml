@@ -17,11 +17,21 @@ jobs:
   # 只 build 不 test：模擬器啟動是這條路上最不穩定的環節，
   # 而我們要擋的是「App target 連編都編不過」這種錯，編譯就夠了。
   #
-  # Xcode 版本刻意不釘，先接受 runner image 換版帶來的雜訊。
-  # 要把這個 job 提升為 required status check 之前，必須先釘住 Xcode 版本
-  # （例如 `sudo xcode-select -s /Applications/Xcode_26.app`）：
-  # 未釘版本 + required 的組合會在 GitHub 更換 image 時卡住所有人的合併，
+  # 這個 job 的外部相依刻意都不釘版本，先接受它們自行換版帶來的雜訊。
+  # 之所以能這樣，是因為 app-build 不是 required status check：環境性的紅燈
+  # 只是雜訊，不會卡住任何人的合併。
+  #
+  # 要把它提升為 required 之前，先把這個 job 裡「會自己變動的東西」全部釘住。
+  # 不是只釘其中一個——只釘一半的清單比沒有清單更危險，因為照著做的人會
+  # 以為自己安全了。未釘 + required 的組合會在上游換版時卡住所有人的合併，
   # 而那個失敗跟任何人的改動都無關。
+  #
+  # 目前已知的浮動相依（新增外部相依時請一併補進來）：
+  #   1. Xcode 版本——由 runner image 決定，`macos-latest` 會跟著換
+  #      （釘法：`sudo xcode-select -s /Applications/Xcode_26.app`）
+  #   2. XcodeGen——`brew install xcodegen` 拿的是當下最新版，
+  #      它若對 project.yml 的 schema 做破壞性改動，這裡會無故轉紅
+  #   3. `actions/checkout@v4`——只釘到主版本，v4 之內仍會浮動
   app-build:
     name: app-build
     runs-on: macos-latest
