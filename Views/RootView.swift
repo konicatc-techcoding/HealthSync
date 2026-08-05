@@ -1,10 +1,19 @@
 import HealthSyncCore
 import SwiftUI
+import UIKit
 
 struct RootView: View {
+    /// 探針專用的臨時優先序。正式值待偏好設定 UI（`PreferencesStoring` 已就緒）。
+    /// 不用 `PreferencesDefaults.sourcePriority`（空陣列）：空清單只會走字母序
+    /// fallback，驗不到「優先序贏者全拿」的主要路徑，`source_priority` 欄位
+    /// 也會與未來實際上傳的形狀不像。
+    private static let probeSourcePriority = ["Garmin Connect", "iPhone"]
+
     @Environment(\.healthDataStore) private var store
     @State private var storageErrorMessage: String?
-    @State private var readState: ReadState = .idle
+    @State private var probeState: ProbeState = .idle
+    // 預設昨天：最近一個完整的日子，睡眠歸屬也完整；今天永遠只有半天資料。
+    @State private var displayDate = RootView.day(offset: -1)
 
     var body: some View {
         VStack(spacing: 12) {
@@ -19,7 +28,7 @@ struct RootView: View {
                     .multilineTextAlignment(.center)
             }
 
-            healthKitProbe
+            probe
         }
         .padding()
         .task {
@@ -27,17 +36,26 @@ struct RootView: View {
         }
     }
 
-    /// 驗證用的臨時介面：請求授權並讀一次，把筆數攤在畫面上。
-    /// 模擬器沒有 Apple Health 資料，這個按鈕只有在實機上才看得出東西。
-    private var healthKitProbe: some View {
+    /// 驗證用的臨時介面：讀取顯示日的樣本、彙整成 daily JSON、整份攤在畫面上。
+    /// 模擬器沒有 Apple Health 資料，這個畫面只有在實機上才看得出東西。
+    private var probe: some View {
         VStack(spacing: 8) {
-            Button("讀取 Apple Health") {
-                Task { await runOneRead() }
+            HStack(spacing: 12) {
+                Button("← 前一天") { shiftDay(-1) }
+                    .disabled(displayDate <= Self.day(offset: -HealthSampleReader.backfillWindowInDays) || probeState.isReading)
+                Text(displayDate.description)
+                    .font(.headline.monospaced())
+                Button("後一天 →") { shiftDay(1) }
+                    .disabled(displayDate >= Self.day(offset: 0) || probeState.isReading)
+            }
+
+            Button("讀取並彙整") {
+                Task { await runProbe() }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(readState.isReading)
+            .disabled(probeState.isReading)
 
-            switch readState {
+            switch probeState {
             case .idle:
                 EmptyView()
             case .reading:
@@ -46,45 +64,55 @@ struct RootView: View {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(.red)
-            case .finished(let summary):
-                summaryView(summary)
-            }
-        }
-    }
-
-    private func summaryView(_ summary: ReadSummary) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("授權對話已完成：\(summary.authorizationCompleted ? "是" : "否")")
-            Text("查詢起始日：\(summary.startDate)")
-            Text("受影響日期：\(summary.affectedDateCount) 天")
-            if !summary.resetTypes.isEmpty {
-                Text("anchor 已重設：\(summary.resetTypes.joined(separator: "、"))")
-                    .foregroundStyle(.orange)
-            }
-            Divider()
-            ForEach(summary.counts, id: \.type) { row in
-                HStack {
-                    Text(row.type)
-                    Spacer()
-                    Text("\(row.count)")
+            case .finished(let json):
+                Button("拷貝 JSON") {
+                    UIPasteboard.general.string = json
+                }
+                ScrollView {
+                    Text(json)
+                        .font(.system(.caption2, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .font(.system(.footnote, design: .monospaced))
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func runOneRead() async {
-        readState = .reading
+    private func shiftDay(_ offset: Int) {
+        displayDate = Self.day(offset: offset, from: displayDate)
+        Task { await runProbe() }
+    }
+
+    private func runProbe() async {
+        probeState = .reading
+        let timeZone = TimeZone.current
+        let targetDate = displayDate
         do {
-            // 每按一次都建新的讀取層，所以沒有帶入上次的 anchor：本張不碰儲存層，
-            // anchor 的持久化留給之後的同步流程。
             let reader = HealthSampleReader(source: HealthKitSampleSource())
             try await reader.requestAuthorization()
-            let result = try await reader.read()
-            readState = .finished(ReadSummary(result))
+
+            // 讀取視窗只涵蓋顯示日的前一天起（睡眠可能跨午夜），不重讀 180 天。
+            // 樣本在每一批進來時就地過濾，不把整個讀取範圍累積在記憶體。
+            let collector = SampleCollector(displayDate: targetDate, timeZone: timeZone)
+            try await reader.read(startDate: Self.day(offset: -1, from: targetDate)) { batch in
+                await collector.ingest(batch)
+            }
+
+            let (quantities, sleep, workouts) = await collector.collected()
+            let snapshot = DailyAggregator.aggregate(
+                quantities: quantities,
+                sleep: sleep,
+                workouts: workouts,
+                context: AggregationContext(
+                    date: targetDate,
+                    timeZone: timeZone,
+                    generatedAt: ISO8601Timestamp(Date(), in: timeZone),
+                    sourcePriority: Self.probeSourcePriority
+                )
+            )
+            probeState = .finished(String(decoding: try HealthJSON.encode(snapshot), as: UTF8.self))
         } catch {
-            readState = .failed("讀取失敗：\(error)")
+            probeState = .failed("讀取失敗：\(error)")
         }
     }
 
@@ -103,11 +131,26 @@ struct RootView: View {
         }
     }
 
-    private enum ReadState {
+    // MARK: - 日期計算
+
+    /// 以今天（或指定基準日）位移 `offset` 天後的行事曆日。
+    private static func day(offset: Int, from base: CalendarDate? = nil, timeZone: TimeZone = .current) -> CalendarDate {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let reference = base?.startOfDay(in: timeZone) ?? calendar.startOfDay(for: Date())
+        guard let shifted = calendar.date(byAdding: .day, value: offset, to: reference) else {
+            return base ?? CalendarDate(Date(), in: timeZone)
+        }
+        return CalendarDate(shifted, in: timeZone)
+    }
+
+    // MARK: - 型別
+
+    private enum ProbeState {
         case idle
         case reading
         case failed(String)
-        case finished(ReadSummary)
+        case finished(String)
 
         var isReading: Bool {
             if case .reading = self { return true }
@@ -115,27 +158,41 @@ struct RootView: View {
         }
     }
 
-    private struct ReadSummary {
-        struct Row: Identifiable {
-            let type: String
-            let count: Int
-            var id: String { type }
+    /// 在批次進來時就地過濾的收集器。
+    ///
+    /// 數量樣本與 workout 只留 start 落在顯示日的；睡眠留顯示日 ±1 天的，
+    /// 讓彙整器能完整分組跨午夜的相鄰 session，再自行忽略不歸屬的。
+    private actor SampleCollector {
+        private let quantityDates: Set<CalendarDate>
+        private let sleepDates: Set<CalendarDate>
+        private let timeZone: TimeZone
+        private var quantities: [QuantitySample] = []
+        private var sleep: [SleepSample] = []
+        private var workouts: [WorkoutSample] = []
+
+        init(displayDate: CalendarDate, timeZone: TimeZone) {
+            self.timeZone = timeZone
+            self.quantityDates = [displayDate]
+            self.sleepDates = [
+                RootView.day(offset: -1, from: displayDate, timeZone: timeZone),
+                displayDate,
+                RootView.day(offset: 1, from: displayDate, timeZone: timeZone)
+            ]
         }
 
-        let authorizationCompleted: Bool
-        let startDate: String
-        let affectedDateCount: Int
-        let resetTypes: [String]
-        let counts: [Row]
-
-        init(_ result: HealthReadResult) {
-            authorizationCompleted = result.hasCompletedAuthorizationRequest
-            startDate = result.startDate.description
-            affectedDateCount = result.affectedDates.count
-            resetTypes = result.didResetAnchors.map(\.rawValue).sorted()
-            counts = HealthSampleTypeIdentifier.allCases.map {
-                Row(type: $0.rawValue, count: result.sampleCounts[$0] ?? 0)
+        func ingest(_ batch: HealthReadBatch) {
+            switch batch.payload {
+            case .quantity(let samples):
+                quantities += samples.filter { quantityDates.contains(CalendarDate($0.start, in: timeZone)) }
+            case .sleep(let samples):
+                sleep += samples.filter { sleepDates.contains(CalendarDate($0.start, in: timeZone)) }
+            case .workouts(let samples):
+                workouts += samples.filter { quantityDates.contains(CalendarDate($0.start, in: timeZone)) }
             }
+        }
+
+        func collected() -> ([QuantitySample], [SleepSample], [WorkoutSample]) {
+            (quantities, sleep, workouts)
         }
     }
 }
