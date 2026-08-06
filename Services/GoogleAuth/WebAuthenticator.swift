@@ -14,8 +14,13 @@ final class WebAuthenticator: NSObject, ASWebAuthenticationPresentationContextPr
         case missingCallbackURL
     }
 
+    /// 進行中的授權視窗。系統不持有 session：不留強參照的話，
+    /// continuation 一掛起、區域變數一釋放，視窗就一閃即關，completion 永遠不來。
+    private var activeSession: ASWebAuthenticationSession?
+
     func authenticate(url: URL, callbackScheme: String) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
+        defer { activeSession = nil }
+        return try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { callbackURL, error in
                 if let error {
                     let isCancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
@@ -29,6 +34,7 @@ final class WebAuthenticator: NSObject, ASWebAuthenticationPresentationContextPr
                 continuation.resume(returning: callbackURL)
             }
             session.presentationContextProvider = self
+            activeSession = session
             session.start()
         }
     }
