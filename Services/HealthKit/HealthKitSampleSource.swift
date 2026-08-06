@@ -175,6 +175,7 @@ actor HealthKitSampleSource: HealthSampleSource {
             value: sample.quantity.doubleValue(for: unit) * scale(for: identifier),
             unit: contractUnit,
             sourceName: sample.sourceRevision.source.name,
+            sourceBundleIdentifier: sample.sourceRevision.source.bundleIdentifier,
             start: sample.startDate,
             end: sample.endDate
         )
@@ -198,6 +199,7 @@ actor HealthKitSampleSource: HealthSampleSource {
         return SleepSample(
             stage: stage,
             sourceName: sample.sourceRevision.source.name,
+            sourceBundleIdentifier: sample.sourceRevision.source.bundleIdentifier,
             start: sample.startDate,
             end: sample.endDate
         )
@@ -232,7 +234,8 @@ actor HealthKitSampleSource: HealthSampleSource {
             distanceMeters: distance,
             averageHeartRate: statistic(.heartRate, beatsPerMinute, average: true),
             maximumHeartRate: statistic(.heartRate, beatsPerMinute, maximum: true),
-            sourceName: workout.sourceRevision.source.name
+            sourceName: workout.sourceRevision.source.name,
+            sourceBundleIdentifier: workout.sourceRevision.source.bundleIdentifier
         )
     }
 

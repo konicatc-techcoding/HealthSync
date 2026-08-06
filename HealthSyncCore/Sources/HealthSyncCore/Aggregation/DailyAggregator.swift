@@ -38,7 +38,7 @@ public enum DailyAggregator {
     /// 分位數演算法、睡眠 session 的切法、歸屬規則——都必須同步遞增這個常數，
     /// 並更新釘住它的測試。同步層以它觸發全量重算：存下的版本不等於目前版本時，
     /// 所有日期標記為 dirty、重算重傳。規則修正因此不依賴任何人記得手動重傳。
-    public static let rulesVersion = 1
+    public static let rulesVersion = 2
 
     public static func aggregate(
         quantities: [QuantitySample] = [],
@@ -46,6 +46,13 @@ public enum DailyAggregator {
         workouts: [WorkoutSample] = [],
         context: AggregationContext
     ) -> DailyHealthSnapshot {
+        // 進門先把來源正規化成角色名：之後所有以 sourceName 分組、比對優先序、
+        // 輸出 sources／by_source 的邏輯全部只看角色。同一角色下的多個實體來源
+        // （例如兩台裝置都以 com.apple.health.* 寫入）因此自然合併成一列。
+        let quantities = quantities.map(normalizedToRole)
+        let sleep = sleep.map(normalizedToRole)
+        let workouts = workouts.map(normalizedToRole)
+
         // 數量樣本與 workout 依 start 落在哪一天歸屬；跨午夜的整筆歸 start 那天。
         let todaysQuantities = quantities.filter {
             CalendarDate($0.start, in: context.timeZone) == context.date
@@ -88,6 +95,57 @@ public enum DailyAggregator {
                 bodyFatPercentage: scalar(.bodyFatPercentage, unit: HealthUnit.percent)
             ),
             workouts: workoutList(workouts, context: context)
+        )
+    }
+
+    // MARK: - 來源角色
+
+    /// 以 bundle ID 把來源歸類成角色。
+    ///
+    /// HealthKit 的顯示名不穩定：App 顯示名（Garmin 是 "Connect"）或使用者自訂機名
+    /// （"Huans iPhone 15 Pro"），與 `sourcePriority` 存的詞彙對不上，
+    /// 贏者判定若靠顯示名只能仰賴字母序巧合。bundle ID 才是穩定識別：
+    /// Garmin 系 App 用 `com.garmin.` 前綴，裝置寫入用 `com.apple.health` 前綴。
+    /// 歸不了類的來源沿用原始顯示名——寧可露出陌生名字，也不錯貼標籤。
+    static func sourceRole(bundleIdentifier: String, displayName: String) -> String {
+        if bundleIdentifier.hasPrefix("com.garmin.") { return "Garmin Connect" }
+        if bundleIdentifier.hasPrefix("com.apple.health") { return "iPhone" }
+        return displayName
+    }
+
+    private static func normalizedToRole(_ sample: QuantitySample) -> QuantitySample {
+        QuantitySample(
+            type: sample.type,
+            value: sample.value,
+            unit: sample.unit,
+            sourceName: sourceRole(bundleIdentifier: sample.sourceBundleIdentifier, displayName: sample.sourceName),
+            sourceBundleIdentifier: sample.sourceBundleIdentifier,
+            start: sample.start,
+            end: sample.end
+        )
+    }
+
+    private static func normalizedToRole(_ sample: SleepSample) -> SleepSample {
+        SleepSample(
+            stage: sample.stage,
+            sourceName: sourceRole(bundleIdentifier: sample.sourceBundleIdentifier, displayName: sample.sourceName),
+            sourceBundleIdentifier: sample.sourceBundleIdentifier,
+            start: sample.start,
+            end: sample.end
+        )
+    }
+
+    private static func normalizedToRole(_ sample: WorkoutSample) -> WorkoutSample {
+        WorkoutSample(
+            type: sample.type,
+            start: sample.start,
+            end: sample.end,
+            activeEnergyKilocalories: sample.activeEnergyKilocalories,
+            distanceMeters: sample.distanceMeters,
+            averageHeartRate: sample.averageHeartRate,
+            maximumHeartRate: sample.maximumHeartRate,
+            sourceName: sourceRole(bundleIdentifier: sample.sourceBundleIdentifier, displayName: sample.sourceName),
+            sourceBundleIdentifier: sample.sourceBundleIdentifier
         )
     }
 

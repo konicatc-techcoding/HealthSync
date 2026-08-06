@@ -4,8 +4,10 @@ import Foundation
 // 資料正確性的邏輯要留在 Core 才有 CI 覆蓋，所以 App 端的 adapter
 // 只負責把 HealthKit 的東西翻譯成這裡的型別，不做任何判斷。
 //
-// 每一筆都帶 `sourceName`：schema 的 `sources` 與 `by_source` 全靠它，
-// 少了來源就無從得知 8432 步是不是同一批資料被兩個裝置各記一次。
+// 每一筆都帶 `sourceName` 與 `sourceBundleIdentifier`：schema 的 `sources` 與
+// `by_source` 全靠它們，少了來源就無從得知 8432 步是不是同一批資料被兩個裝置各記一次。
+// 顯示名不穩定（App 顯示名或使用者自訂機名，例如 Garmin 是 "Connect"），
+// 身分判定必須用 bundle ID；顯示名只在來源無法歸類時作為對外的最後手段。
 
 /// 一筆數量樣本。
 public struct QuantitySample: Hashable, Sendable {
@@ -14,6 +16,8 @@ public struct QuantitySample: Hashable, Sendable {
     /// 單位字串，與 `type.unit` 一致。
     public let unit: String
     public let sourceName: String
+    /// 寫入來源的 bundle ID（`HKSource.bundleIdentifier`），來源身分的穩定識別。
+    public let sourceBundleIdentifier: String
     public let start: Date
     public let end: Date
 
@@ -22,6 +26,7 @@ public struct QuantitySample: Hashable, Sendable {
         value: Double,
         unit: String,
         sourceName: String,
+        sourceBundleIdentifier: String,
         start: Date,
         end: Date
     ) {
@@ -29,6 +34,7 @@ public struct QuantitySample: Hashable, Sendable {
         self.value = value
         self.unit = unit
         self.sourceName = sourceName
+        self.sourceBundleIdentifier = sourceBundleIdentifier
         self.start = start
         self.end = end
     }
@@ -50,12 +56,15 @@ public enum SleepStage: String, Hashable, Sendable, Codable, CaseIterable {
 public struct SleepSample: Hashable, Sendable {
     public let stage: SleepStage
     public let sourceName: String
+    /// 寫入來源的 bundle ID（`HKSource.bundleIdentifier`），來源身分的穩定識別。
+    public let sourceBundleIdentifier: String
     public let start: Date
     public let end: Date
 
-    public init(stage: SleepStage, sourceName: String, start: Date, end: Date) {
+    public init(stage: SleepStage, sourceName: String, sourceBundleIdentifier: String, start: Date, end: Date) {
         self.stage = stage
         self.sourceName = sourceName
+        self.sourceBundleIdentifier = sourceBundleIdentifier
         self.start = start
         self.end = end
     }
@@ -78,6 +87,8 @@ public struct WorkoutSample: Hashable, Sendable {
     /// 每分鐘次數。
     public let maximumHeartRate: Double?
     public let sourceName: String
+    /// 寫入來源的 bundle ID（`HKSource.bundleIdentifier`），來源身分的穩定識別。
+    public let sourceBundleIdentifier: String
 
     public init(
         type: String,
@@ -87,7 +98,8 @@ public struct WorkoutSample: Hashable, Sendable {
         distanceMeters: Double? = nil,
         averageHeartRate: Double? = nil,
         maximumHeartRate: Double? = nil,
-        sourceName: String
+        sourceName: String,
+        sourceBundleIdentifier: String
     ) {
         self.type = type
         self.start = start
@@ -97,6 +109,7 @@ public struct WorkoutSample: Hashable, Sendable {
         self.averageHeartRate = averageHeartRate
         self.maximumHeartRate = maximumHeartRate
         self.sourceName = sourceName
+        self.sourceBundleIdentifier = sourceBundleIdentifier
     }
 }
 

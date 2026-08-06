@@ -22,8 +22,107 @@ final class DailyAggregatorTests: XCTestCase {
 
     /// 釘住規則版本。凡是讓相同輸入產生不同輸出的規則改動，
     /// 必須遞增 `rulesVersion` 並同步更新這條測試——同步層靠它觸發全量重算。
+    /// 版本 2：來源改以 bundle ID 歸類成角色名（HEA-13），輸出詞彙改變。
     func testRulesVersionIsPinned() {
-        XCTAssertEqual(DailyAggregator.rulesVersion, 1)
+        XCTAssertEqual(DailyAggregator.rulesVersion, 2)
+    }
+
+    // MARK: - 來源角色歸類（HEA-13 AC-2〜AC-5、AC-7）
+
+    /// 實機的真實名稱：Garmin 的顯示名是 "Connect"，機名是使用者自訂。
+    /// 歸類後對外一律是角色名，優先序比對命中的是角色，不是顯示名。
+    func testBundleIdsClassifyIntoRoleNames() {
+        let snapshot = DailyAggregator.aggregate(
+            quantities: [
+                SampleBuilder.quantity(value: 8432, source: "Connect", bundle: "com.garmin.connect.mobile", from: "2026-08-05T08:00:00+08:00", to: "2026-08-05T09:00:00+08:00"),
+                SampleBuilder.quantity(value: 7980, source: "Huans iPhone 15 Pro", bundle: "com.apple.health.7A1B-2C3D", from: "2026-08-05T08:00:00+08:00", to: "2026-08-05T20:00:00+08:00"),
+                // 實機驗證過的真實案例：運動分鐘只有 iPhone 來源（iOS 從 Garmin workout 推導），
+                // Garmin 沒有這個指標時 iPhone 角色自動補位。
+                SampleBuilder.quantity(.exerciseTime, value: 42, source: "Huans iPhone 15 Pro", bundle: "com.apple.health.7A1B-2C3D", from: "2026-08-05T08:00:00+08:00", to: "2026-08-05T08:42:00+08:00")
+            ],
+            context: context()
+        )
+
+        XCTAssertEqual(snapshot.activity.steps.sources, ["Garmin Connect"], "\"Connect\" 依 com.garmin. 前綴歸 Garmin Connect")
+        XCTAssertEqual(
+            snapshot.activity.steps.bySource,
+            [
+                SourceValue(name: "Garmin Connect", value: 8432),
+                SourceValue(name: "iPhone", value: 7980)
+            ],
+            "by_source 輸出角色名，自訂機名依 com.apple.health 前綴歸 iPhone"
+        )
+        XCTAssertEqual(snapshot.activity.exerciseMinutes.sources, ["iPhone"])
+    }
+
+    /// 贏者判定命中的必須是角色比對路徑：顯示名字母序排在 "Connect" 前面的
+    /// iPhone 實體若靠字母序 fallback 會反過來勝出，這裡確認它沒有。
+    func testWinnerComesFromRoleMatchingNotAlphabeticalFallback() {
+        let snapshot = DailyAggregator.aggregate(
+            quantities: [
+                SampleBuilder.quantity(value: 7980, source: "AAA Phone", bundle: "com.apple.health.7A1B-2C3D", from: "2026-08-05T08:00:00+08:00", to: "2026-08-05T20:00:00+08:00"),
+                SampleBuilder.quantity(value: 8432, source: "Connect", bundle: "com.garmin.connect.mobile", from: "2026-08-05T08:00:00+08:00", to: "2026-08-05T09:00:00+08:00")
+            ],
+            context: context()
+        )
+
+        XCTAssertEqual(snapshot.activity.steps.sources, ["Garmin Connect"], "字母序 fallback 會選 AAA Phone；角色比對必須選 Garmin")
+        XCTAssertEqual(snapshot.activity.steps.value, 8432)
+    }
+
+    /// 歸不了類的來源沿用原始顯示名，排在優先序清單之後、彼此字母序。
+    func testUnclassifiedSourcesKeepTheirDisplayNameAndRankLast() {
+        let snapshot = DailyAggregator.aggregate(
+            quantities: [
+                SampleBuilder.quantity(value: 100, source: "Zepp", bundle: "com.huami.zepp", from: "2026-08-05T08:00:00+08:00", to: "2026-08-05T08:10:00+08:00"),
+                SampleBuilder.quantity(value: 8432, source: "Connect", bundle: "com.garmin.connect.mobile", from: "2026-08-05T08:00:00+08:00", to: "2026-08-05T09:00:00+08:00")
+            ],
+            context: context()
+        )
+
+        XCTAssertEqual(snapshot.activity.steps.sources, ["Garmin Connect"], "清單上的角色壓過未知來源")
+        XCTAssertEqual(
+            snapshot.activity.steps.bySource.map(\.name),
+            ["Garmin Connect", "Zepp"],
+            "未知來源沿用原名、排在清單之後"
+        )
+    }
+
+    /// 同一角色下的多個實體來源在 by_source 合併加總為一列。
+    func testEntitiesOfTheSameRoleMergeIntoOneBySourceRow() {
+        let snapshot = DailyAggregator.aggregate(
+            quantities: [
+                SampleBuilder.quantity(value: 8432, source: "Connect", bundle: "com.garmin.connect.mobile", from: "2026-08-05T08:00:00+08:00", to: "2026-08-05T09:00:00+08:00"),
+                SampleBuilder.quantity(value: 5000, source: "Huans iPhone 15 Pro", bundle: "com.apple.health.7A1B-2C3D", from: "2026-08-05T08:00:00+08:00", to: "2026-08-05T12:00:00+08:00"),
+                SampleBuilder.quantity(value: 2980, source: "Huans iPad", bundle: "com.apple.health.9F8E-6D5C", from: "2026-08-05T12:00:00+08:00", to: "2026-08-05T20:00:00+08:00")
+            ],
+            context: context()
+        )
+
+        XCTAssertEqual(
+            snapshot.activity.steps.bySource,
+            [
+                SourceValue(name: "Garmin Connect", value: 8432),
+                SourceValue(name: "iPhone", value: 7980)
+            ],
+            "兩台 com.apple.health.* 裝置合併成一列 iPhone，小計相加"
+        )
+    }
+
+    /// workouts[].source 與睡眠的 sources 同樣輸出角色名。
+    func testWorkoutAndSleepSourcesAreRoleNames() {
+        let snapshot = DailyAggregator.aggregate(
+            sleep: [
+                SampleBuilder.sleep(stage: .core, source: "Connect", bundle: "com.garmin.connect.mobile", from: "2026-08-05T23:41:00+08:00", to: "2026-08-06T03:00:00+08:00")
+            ],
+            workouts: [
+                SampleBuilder.workout(source: "Connect", bundle: "com.garmin.connect.mobile", from: "2026-08-05T06:02:00+08:00", to: "2026-08-05T06:49:30+08:00")
+            ],
+            context: context()
+        )
+
+        XCTAssertEqual(snapshot.workouts.map(\.source), ["Garmin Connect"])
+        XCTAssertEqual(snapshot.sleep.sources, ["Garmin Connect"])
     }
 
     // MARK: - 去重與 by_source（AC-2、AC-3）
@@ -208,7 +307,8 @@ final class DailyAggregatorTests: XCTestCase {
             type: "yoga",
             start: SampleBuilder.instant("2026-08-05T06:00:00+08:00"),
             end: SampleBuilder.instant("2026-08-05T07:00:00+08:00"),
-            sourceName: "iPhone"
+            sourceName: "iPhone",
+            sourceBundleIdentifier: "com.apple.health.0000-DEV"
         )
         let snapshot = DailyAggregator.aggregate(workouts: [bare], context: context())
 

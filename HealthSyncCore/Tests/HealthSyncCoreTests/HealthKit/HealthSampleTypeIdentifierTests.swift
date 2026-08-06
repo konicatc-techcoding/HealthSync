@@ -59,7 +59,8 @@ final class HealthSampleTypeIdentifierTests: XCTestCase {
             type: "yoga",
             start: SampleBuilder.instant("2026-08-05T06:00:00+08:00"),
             end: SampleBuilder.instant("2026-08-05T07:00:00+08:00"),
-            sourceName: "iPhone"
+            sourceName: "iPhone",
+            sourceBundleIdentifier: "com.apple.health.0000-DEV"
         )
         XCTAssertNil(bare.distanceMeters, "不是每種運動都有距離")
         XCTAssertNil(bare.averageHeartRate, "不是每次都戴著心率裝置")
