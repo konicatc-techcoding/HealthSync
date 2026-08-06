@@ -61,20 +61,24 @@ actor HealthKitSampleSource: HealthSampleSource {
                 predicate: predicate,
                 anchor: decodedAnchor,
                 limit: limit
-            ) { _, samples, _, newAnchor, error in
+            ) { _, samples, deletedObjects, newAnchor, error in
                 if let error {
                     continuation.resume(throwing: Self.translate(error))
                     return
                 }
                 let samples = samples ?? []
+                // anchored query 的 `limit` 預算涵蓋「新增樣本＋刪除墓碑」合計。
+                // 只數新增樣本的話，墓碑吃掉預算的批次（Garmin 重新同步會大量刪舊重寫）
+                // 會讓 hasMore 誤判為 false，reader 提早收工、後面的日子整段消失。
+                let journalCount = samples.count + (deletedObjects?.count ?? 0)
                 // 轉成中性型別之後才跨出這個 closure：HealthKit 的型別不是 Sendable，
                 // 也不該讓它們流進 Core。
                 continuation.resume(
                     returning: HealthSourceBatch(
                         payload: Self.payload(for: type, samples: samples),
-                        rawCount: samples.count,
+                        rawCount: journalCount,
                         anchor: Self.encodeAnchor(newAnchor),
-                        hasMore: samples.count >= limit
+                        hasMore: journalCount >= limit
                     )
                 )
             }

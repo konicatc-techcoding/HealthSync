@@ -14,11 +14,12 @@ public struct HealthQueryAnchor: Hashable, Sendable, Codable {
 /// 讀取層向下游要一批樣本時拿到的東西。
 public struct HealthSourceBatch: Hashable, Sendable {
     public let payload: HealthSampleBatchPayload
-    /// 來源這一批實際回傳的樣本數，**翻譯前**的數字。
+    /// 來源本批消耗的日誌條目數（新增樣本＋刪除墓碑），供 reader 判斷是否續讀與防止空轉。
     ///
-    /// 與 `payload.count` 是兩回事：翻譯失敗的樣本會被丟掉，payload 可能比較少。
-    /// 迴圈要不要繼續讀必須看這個數字——用翻譯後的數字判斷，
-    /// 系統性翻譯失敗會讓讀取在還有資料時提早收工。
+    /// 與 `payload.count` 是兩回事：翻譯失敗的樣本會被丟掉、刪除墓碑不進 payload，
+    /// payload 可能比較少甚至為空。迴圈要不要繼續讀必須看這個數字——
+    /// 用翻譯後的數字判斷，系統性翻譯失敗或整批皆墓碑會讓讀取在還有資料時提早收工。
+    /// 墓碑的典型來源：Garmin Connect 重新同步時刪舊重寫（修正後的資料蓋掉暫定值）。
     public let rawCount: Int
     /// 讀到這一批之後的新 anchor。讀取層不持久化它，原樣往上交。
     public let anchor: HealthQueryAnchor?
