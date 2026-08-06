@@ -126,9 +126,11 @@ struct RootView: View {
         return lines.joined(separator: "\n")
     }
 
+    /// 只切日期，不觸發讀取：連翻多天不該每一步都等一次讀取。
+    /// 前次結果一併清掉，畫面才不會出現「日期已換、內容還是舊日期」的不一致。
     private func shiftDay(_ offset: Int) {
         displayDate = Self.day(offset: offset, from: displayDate)
-        Task { await runProbe() }
+        probeState = .idle
     }
 
     private func runSync() async {
