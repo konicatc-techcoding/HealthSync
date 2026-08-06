@@ -23,6 +23,11 @@ public struct SyncState: Codable, Hashable, Sendable {
     /// 同步會把所有已存在的日期併入髒日全量重算。只在整輪成功後寫入，
     /// 所以中途失敗的重算下一輪會重來，不會有半新半舊的檔案被當成算完。
     public var rulesVersion: Int?
+    /// Drive 上 `HealthSync/` 資料夾的 folder ID 快取；遺失以名稱搜尋重建。
+    public var driveFolderID: String?
+    /// 各日 daily 檔在 Drive 上的 file ID 快取（key 為 `YYYY-MM-DD`）。
+    /// 有 ID 走 update、沒有走搜尋→建立，同一天才不會出現第二份同名檔。
+    public var driveFileIDs: [String: String]
     public var failureState: FailureState
 
     public init(
@@ -33,6 +38,8 @@ public struct SyncState: Codable, Hashable, Sendable {
         backfillStartDate: CalendarDate? = nil,
         pendingUploads: [CalendarDate] = [],
         rulesVersion: Int? = nil,
+        driveFolderID: String? = nil,
+        driveFileIDs: [String: String] = [:],
         failureState: FailureState = FailureState()
     ) {
         self.schemaVersion = schemaVersion
@@ -42,6 +49,8 @@ public struct SyncState: Codable, Hashable, Sendable {
         self.backfillStartDate = backfillStartDate
         self.pendingUploads = pendingUploads
         self.rulesVersion = rulesVersion
+        self.driveFolderID = driveFolderID
+        self.driveFileIDs = driveFileIDs
         self.failureState = failureState
     }
 
@@ -78,7 +87,25 @@ public struct SyncState: Codable, Hashable, Sendable {
         case backfillStartDate = "backfill_start_date"
         case pendingUploads = "pending_uploads"
         case rulesVersion = "rules_version"
+        case driveFolderID = "drive_folder_id"
+        case driveFileIDs = "drive_file_ids"
         case failureState = "failure_state"
+    }
+
+    /// 舊版檔案缺新欄位時以預設值補上，解碼不得失敗——
+    /// 同步狀態壞了可以重建，但不該因為升級就把使用者打回全量重傳。
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        anchors = try container.decode([String: String].self, forKey: .anchors)
+        lastSyncStartedAt = try container.decodeIfPresent(ISO8601Timestamp.self, forKey: .lastSyncStartedAt)
+        lastSuccessfulSyncAt = try container.decodeIfPresent(ISO8601Timestamp.self, forKey: .lastSuccessfulSyncAt)
+        backfillStartDate = try container.decodeIfPresent(CalendarDate.self, forKey: .backfillStartDate)
+        pendingUploads = try container.decode([CalendarDate].self, forKey: .pendingUploads)
+        rulesVersion = try container.decodeIfPresent(Int.self, forKey: .rulesVersion)
+        driveFolderID = try container.decodeIfPresent(String.self, forKey: .driveFolderID)
+        driveFileIDs = try container.decodeIfPresent([String: String].self, forKey: .driveFileIDs) ?? [:]
+        failureState = try container.decode(FailureState.self, forKey: .failureState)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -90,6 +117,8 @@ public struct SyncState: Codable, Hashable, Sendable {
         try container.encode(backfillStartDate, forKey: .backfillStartDate)
         try container.encode(pendingUploads, forKey: .pendingUploads)
         try container.encode(rulesVersion, forKey: .rulesVersion)
+        try container.encode(driveFolderID, forKey: .driveFolderID)
+        try container.encode(driveFileIDs, forKey: .driveFileIDs)
         try container.encode(failureState, forKey: .failureState)
     }
 }

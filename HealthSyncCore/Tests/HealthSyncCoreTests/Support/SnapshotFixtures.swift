@@ -168,6 +168,8 @@ enum SnapshotFixtures {
             backfillStartDate: date("2025-08-05"),
             pendingUploads: [date("2026-08-04"), date("2026-08-05")],
             rulesVersion: 2,
+            driveFolderID: "drive-folder-1",
+            driveFileIDs: ["2026-08-03": "drive-file-0803"],
             failureState: SyncState.FailureState()
         )
     }

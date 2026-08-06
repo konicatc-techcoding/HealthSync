@@ -20,17 +20,22 @@ struct HealthSyncApp: App {
     private let googleAuth: GoogleAuthSession
 
     init() {
-        store = (try? FileHealthDataStore.documentsDirectory())
-            .map { FileHealthDataStore(containerDirectory: $0) }
-        syncCoordinator = store.map {
-            SyncCoordinator(reader: HealthSampleReader(source: HealthKitSampleSource()), store: $0)
-        }
         let clientID = Bundle.main.object(forInfoDictionaryKey: "GoogleOAuthClientID") as? String ?? ""
-        googleAuth = GoogleAuthSession(
+        let googleAuth = GoogleAuthSession(
             configuration: GoogleOAuthConfiguration(clientID: clientID),
             store: KeychainGoogleTokenStore(),
             transport: URLSessionHTTPTransport()
         )
+        self.googleAuth = googleAuth
+        store = (try? FileHealthDataStore.documentsDirectory())
+            .map { FileHealthDataStore(containerDirectory: $0) }
+        syncCoordinator = store.map {
+            SyncCoordinator(
+                reader: HealthSampleReader(source: HealthKitSampleSource()),
+                store: $0,
+                uploader: DriveUploader(auth: googleAuth, store: $0, transport: URLSessionHTTPTransport())
+            )
+        }
     }
 
     var body: some Scene {

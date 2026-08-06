@@ -4,6 +4,10 @@
     "HKQuantityTypeIdentifierStepCount" : "YW5jaG9yLXN0ZXBz"
   },
   "backfill_start_date" : "2025-08-05",
+  "drive_file_ids" : {
+    "2026-08-03" : "drive-file-0803"
+  },
+  "drive_folder_id" : "drive-folder-1",
   "failure_state" : {
     "consecutive_failures" : 0,
     "last_notified_at" : null
