@@ -8,19 +8,23 @@ public struct SyncSummary: Sendable, Hashable {
     public let totalSampleCount: Int
     /// 是否有型別的 anchor 被拒絕、觸發了全量重讀。
     public let didResetAnchors: Bool
-    /// 同步結束時待上傳佇列的長度。
+    /// 同步（含其後的上傳）結束時待上傳佇列的長度。
     public let pendingUploadCount: Int
+    /// 跟在同步後面的那輪上傳的結果。
+    public let upload: DriveUploadOutcome
 
     public init(
         recomputedDates: [CalendarDate],
         totalSampleCount: Int,
         didResetAnchors: Bool,
-        pendingUploadCount: Int
+        pendingUploadCount: Int,
+        upload: DriveUploadOutcome
     ) {
         self.recomputedDates = recomputedDates
         self.totalSampleCount = totalSampleCount
         self.didResetAnchors = didResetAnchors
         self.pendingUploadCount = pendingUploadCount
+        self.upload = upload
     }
 }
 
@@ -35,17 +39,21 @@ public struct SyncSummary: Sendable, Hashable {
 public actor SyncCoordinator {
     private let reader: HealthSampleReader
     private let store: any HealthDataStoring
+    /// 同步成功後接著消化佇列的上傳者；nil（例如測試只驗同步）視同未連結。
+    private let uploader: DriveUploader?
     private let timeZone: TimeZone
     private let now: @Sendable () -> Date
 
     public init(
         reader: HealthSampleReader,
         store: any HealthDataStoring,
+        uploader: DriveUploader? = nil,
         timeZone: TimeZone = .current,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.reader = reader
         self.store = store
+        self.uploader = uploader
         self.timeZone = timeZone
         self.now = now
     }
@@ -119,11 +127,21 @@ public actor SyncCoordinator {
             state.failureState.consecutiveFailures = 0
         }
 
+        // 同步已成功、簿記已落地，接著消化上傳佇列。上傳的成敗不影響
+        // 同步本身的結果——失敗的日期留在佇列，摘要如實回報。
+        let upload: DriveUploadOutcome
+        if let uploader {
+            upload = await uploader.uploadPendingDailyFiles()
+        } else {
+            upload = .skippedNotLinked
+        }
+
         return SyncSummary(
             recomputedDates: recomputedDates,
             totalSampleCount: result.totalSampleCount,
             didResetAnchors: !result.didResetAnchors.isEmpty,
-            pendingUploadCount: await store.loadSyncState().pendingUploads.count
+            pendingUploadCount: await store.loadSyncState().pendingUploads.count,
+            upload: upload
         )
     }
 

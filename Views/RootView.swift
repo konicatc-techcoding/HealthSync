@@ -158,7 +158,7 @@ struct RootView: View {
         }
     }
 
-    /// 摘要的一段式文字：日期數與清單（過長截斷）、樣本總數、anchor 重設、佇列長度。
+    /// 摘要的一段式文字：日期數與清單（過長截斷）、樣本總數、上傳結果、佇列長度。
     private static func summaryText(_ summary: SyncSummary) -> String {
         let dates = summary.recomputedDates
         let shownDates = dates.prefix(5).map(\.description).joined(separator: "、")
@@ -167,9 +167,20 @@ struct RootView: View {
             : "寫入 \(dates.count) 天：\(shownDates)\(dates.count > 5 ? " …" : "")"
         var lines = [
             dateLine,
-            "讀到 \(summary.totalSampleCount) 筆樣本",
-            "待上傳 \(summary.pendingUploadCount) 天"
+            "讀到 \(summary.totalSampleCount) 筆樣本"
         ]
+        switch summary.upload {
+        case .skippedNotLinked:
+            lines.append("未連結 Google Drive，略過上傳")
+        case .finished(let uploaded, let failed, let needsRelink):
+            if !uploaded.isEmpty || !failed.isEmpty {
+                lines.append("上傳成功 \(uploaded.count) 天" + (failed.isEmpty ? "" : "、失敗 \(failed.count) 天"))
+            }
+            if needsRelink {
+                lines.append("Google 授權已失效，請重新連結後再同步")
+            }
+        }
+        lines.append("待上傳 \(summary.pendingUploadCount) 天")
         if summary.didResetAnchors {
             lines.append("有 anchor 被重設，已全量重讀")
         }
@@ -240,7 +251,12 @@ struct RootView: View {
         guard let syncCoordinator else { return }
         syncState = .running
         do {
-            syncState = .finished(try await syncCoordinator.sync())
+            let summary = try await syncCoordinator.sync()
+            syncState = .finished(summary)
+            // 授權失效時 session 已清掉 token，Drive 區塊同步顯示需重新連結。
+            if case .finished(_, _, needsRelink: true) = summary.upload {
+                driveState = .notLinked(note: "Google 授權已失效，請重新連結")
+            }
         } catch {
             syncState = .failed("同步失敗：\(error)")
         }
