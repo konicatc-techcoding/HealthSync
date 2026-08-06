@@ -15,6 +15,9 @@ struct HealthSyncApp: App {
     /// 全 App 唯一的同步協調器。與儲存層一樣釘在這裡：
     /// 它是 actor，同一個實例內的同步不會彼此交錯。App 端只做依賴組裝。
     private let syncCoordinator: SyncCoordinator?
+    /// 全 App 唯一的 Google 帳號連結流程。client ID 由 xcconfig 經 Info.plist 注入，
+    /// 未設定時仍建立 session——它會回報 `notConfigured`，UI 顯示提示而不是崩潰。
+    private let googleAuth: GoogleAuthSession
 
     init() {
         store = (try? FileHealthDataStore.documentsDirectory())
@@ -22,6 +25,12 @@ struct HealthSyncApp: App {
         syncCoordinator = store.map {
             SyncCoordinator(reader: HealthSampleReader(source: HealthKitSampleSource()), store: $0)
         }
+        let clientID = Bundle.main.object(forInfoDictionaryKey: "GoogleOAuthClientID") as? String ?? ""
+        googleAuth = GoogleAuthSession(
+            configuration: GoogleOAuthConfiguration(clientID: clientID),
+            store: KeychainGoogleTokenStore(),
+            transport: URLSessionHTTPTransport()
+        )
     }
 
     var body: some Scene {
@@ -29,6 +38,7 @@ struct HealthSyncApp: App {
             RootView()
                 .environment(\.healthDataStore, store)
                 .environment(\.syncCoordinator, syncCoordinator)
+                .environment(\.googleAuth, googleAuth)
         }
     }
 }
@@ -54,5 +64,17 @@ extension EnvironmentValues {
     var syncCoordinator: SyncCoordinator? {
         get { self[SyncCoordinatorKey.self] }
         set { self[SyncCoordinatorKey.self] = newValue }
+    }
+}
+
+private struct GoogleAuthKey: EnvironmentKey {
+    static let defaultValue: GoogleAuthSession? = nil
+}
+
+extension EnvironmentValues {
+    /// 由 App 建立、往下傳遞的唯一 Google 帳號連結流程實例。
+    var googleAuth: GoogleAuthSession? {
+        get { self[GoogleAuthKey.self] }
+        set { self[GoogleAuthKey.self] = newValue }
     }
 }

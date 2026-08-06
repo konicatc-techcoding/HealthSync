@@ -12,3 +12,6 @@ xcuserdata/
 
 # XcodeGen 生成物；真實來源是 project.yml 的 entitlements.properties
 App/HealthSync.entitlements
+
+# 本機的 OAuth client ID；範本見 Config/GoogleOAuth.local.xcconfig.example
+Config/GoogleOAuth.local.xcconfig

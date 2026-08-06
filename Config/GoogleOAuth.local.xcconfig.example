@@ -1,0 +1,12 @@
+// 本機的 Google OAuth 設定範本。
+//
+// 步驟：
+// 1. 在 Google Cloud Console 建立 OAuth client（應用程式類型：iOS，
+//    bundle ID：com.konicatc.healthsync）。
+// 2. 複製這個檔案為同目錄的 GoogleOAuth.local.xcconfig（gitignored）。
+// 3. 把下面的值換成你的 client ID。
+// 4. 重新執行 `xcodegen generate` 再建置安裝。
+//
+// callback 的 URL scheme（reversed client ID）由 client ID 自動推導，不必另外設定。
+
+GOOGLE_OAUTH_CLIENT_ID = 123456789-abcdefg.apps.googleusercontent.com
