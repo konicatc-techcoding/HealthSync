@@ -3,6 +3,12 @@ import XCTest
 
 @MainActor
 final class PreferencesTests: XCTestCase {
+    /// 釘住出廠優先序（HEA-15 AC-8）：詞彙必須是彙整器的角色名，
+    /// Garmin 在前——換了值等於換了所有新使用者的去重結果。
+    func testFactorySourcePriorityIsPinned() {
+        XCTAssertEqual(PreferencesDefaults.sourcePriority, ["Garmin Connect", "iPhone"])
+    }
+
     func testDefaults() {
         let store = InMemoryPreferencesStore()
         XCTAssertEqual(store.isAutomaticSyncEnabled, PreferencesDefaults.isAutomaticSyncEnabled)

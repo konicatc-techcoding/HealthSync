@@ -13,8 +13,8 @@ actor StubHealthSampleSource: HealthSampleSource {
 
     private(set) var requestedAuthorization = false
     private(set) var requestedLimits: [Int] = []
-    /// 收到的 (型別, anchor) 呼叫序，用來驗證重設路徑。
-    private(set) var calls: [(type: HealthSampleTypeIdentifier, anchor: HealthQueryAnchor?)] = []
+    /// 收到的呼叫序，用來驗證重設路徑與日期範圍。
+    private(set) var calls: [(type: HealthSampleTypeIdentifier, since: CalendarDate, until: CalendarDate?, anchor: HealthQueryAnchor?)] = []
     private var cursors: [HealthSampleTypeIdentifier: Int] = [:]
 
     init(
@@ -38,10 +38,11 @@ actor StubHealthSampleSource: HealthSampleSource {
     func readBatch(
         type: HealthSampleTypeIdentifier,
         since startDate: CalendarDate,
+        until endDate: CalendarDate?,
         anchor: HealthQueryAnchor?,
         limit: Int
     ) async throws -> HealthSourceBatch {
-        calls.append((type, anchor))
+        calls.append((type, startDate, endDate, anchor))
         requestedLimits.append(limit)
 
         if anchor != nil, typesRejectingAnchor.contains(type) {

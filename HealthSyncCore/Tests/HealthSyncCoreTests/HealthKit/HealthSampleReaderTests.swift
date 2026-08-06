@@ -40,6 +40,23 @@ final class HealthSampleReaderTests: XCTestCase {
         XCTAssertEqual(result.startDate.description, "2026-02-06")
     }
 
+    // MARK: - 查詢上界（HEA-15 AC-5）
+
+    /// 上界要原樣轉交給來源；不帶上界的既有呼叫則收到 nil，行為不變。
+    func testTheEndDateIsForwardedToTheSource() async throws {
+        let source = StubHealthSampleSource()
+        let reader = reader(source: source)
+
+        try await reader.read(startDate: CalendarDate("2026-08-03"), endDate: CalendarDate("2026-08-05"))
+        try await reader.read(startDate: CalendarDate("2026-08-03"))
+
+        let calls = await source.calls
+        let bounded = calls.prefix(HealthSampleTypeIdentifier.allCases.count)
+        let unbounded = calls.dropFirst(HealthSampleTypeIdentifier.allCases.count)
+        XCTAssertTrue(bounded.allSatisfy { $0.since.description == "2026-08-03" && $0.until?.description == "2026-08-05" })
+        XCTAssertTrue(unbounded.allSatisfy { $0.until == nil }, "沒指定上界的呼叫必須收到 nil")
+    }
+
     // MARK: - 受影響日期（AC-8）
 
     func testASampleWithinOneDayAffectsOnlyThatDay() {

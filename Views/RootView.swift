@@ -3,17 +3,16 @@ import SwiftUI
 import UIKit
 
 struct RootView: View {
-    /// 探針專用的臨時優先序。正式值待偏好設定 UI（`PreferencesStoring` 已就緒）。
-    /// 不用 `PreferencesDefaults.sourcePriority`（空陣列）：空清單只會走字母序
-    /// fallback，驗不到「優先序贏者全拿」的主要路徑，`source_priority` 欄位
-    /// 也會與未來實際上傳的形狀不像。
-    private static let probeSourcePriority = ["Garmin Connect", "iPhone"]
-
     @Environment(\.healthDataStore) private var store
+    @Environment(\.syncCoordinator) private var syncCoordinator
     @State private var storageErrorMessage: String?
     @State private var probeState: ProbeState = .idle
+    @State private var syncState: SyncUIState = .idle
     // 預設昨天：最近一個完整的日子，睡眠歸屬也完整；今天永遠只有半天資料。
     @State private var displayDate = RootView.day(offset: -1)
+
+    /// 任一操作進行中就整組停用：讀取與同步共用 HealthKit 與儲存層，不該交錯。
+    private var isBusy: Bool { probeState.isReading || syncState.isRunning }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -42,18 +41,28 @@ struct RootView: View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
                 Button("← 前一天") { shiftDay(-1) }
-                    .disabled(displayDate <= Self.day(offset: -HealthSampleReader.backfillWindowInDays) || probeState.isReading)
+                    .disabled(displayDate <= Self.day(offset: -HealthSampleReader.backfillWindowInDays) || isBusy)
                 Text(displayDate.description)
                     .font(.headline.monospaced())
                 Button("後一天 →") { shiftDay(1) }
-                    .disabled(displayDate >= Self.day(offset: 0) || probeState.isReading)
+                    .disabled(displayDate >= Self.day(offset: 0) || isBusy)
             }
 
-            Button("讀取並彙整") {
-                Task { await runProbe() }
+            HStack(spacing: 12) {
+                Button("讀取並彙整") {
+                    Task { await runProbe() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isBusy)
+
+                Button("同步") {
+                    Task { await runSync() }
+                }
+                .buttonStyle(.bordered)
+                .disabled(isBusy || syncCoordinator == nil)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(probeState.isReading)
+
+            syncStatus
 
             switch probeState {
             case .idle:
@@ -78,9 +87,58 @@ struct RootView: View {
         }
     }
 
+    /// 同步的執行狀態與結果摘要。
+    @ViewBuilder
+    private var syncStatus: some View {
+        switch syncState {
+        case .idle:
+            EmptyView()
+        case .running:
+            ProgressView()
+        case .failed(let message):
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .multilineTextAlignment(.center)
+        case .finished(let summary):
+            Text(Self.summaryText(summary))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    /// 摘要的一段式文字：日期數與清單（過長截斷）、樣本總數、anchor 重設、佇列長度。
+    private static func summaryText(_ summary: SyncSummary) -> String {
+        let dates = summary.recomputedDates
+        let shownDates = dates.prefix(5).map(\.description).joined(separator: "、")
+        let dateLine = dates.isEmpty
+            ? "沒有日期需要重算"
+            : "寫入 \(dates.count) 天：\(shownDates)\(dates.count > 5 ? " …" : "")"
+        var lines = [
+            dateLine,
+            "讀到 \(summary.totalSampleCount) 筆樣本",
+            "待上傳 \(summary.pendingUploadCount) 天"
+        ]
+        if summary.didResetAnchors {
+            lines.append("有 anchor 被重設，已全量重讀")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private func shiftDay(_ offset: Int) {
         displayDate = Self.day(offset: offset, from: displayDate)
         Task { await runProbe() }
+    }
+
+    private func runSync() async {
+        guard let syncCoordinator else { return }
+        syncState = .running
+        do {
+            syncState = .finished(try await syncCoordinator.sync())
+        } catch {
+            syncState = .failed("同步失敗：\(error)")
+        }
     }
 
     private func runProbe() async {
@@ -107,7 +165,8 @@ struct RootView: View {
                     date: targetDate,
                     timeZone: timeZone,
                     generatedAt: ISO8601Timestamp(Date(), in: timeZone),
-                    sourcePriority: Self.probeSourcePriority
+                    // 與同步同一份偏好來源；設定畫面就緒前先用出廠值。
+                    sourcePriority: PreferencesSnapshot.defaults.sourcePriority
                 )
             )
             probeState = .finished(String(decoding: try HealthJSON.encode(snapshot), as: UTF8.self))
@@ -158,41 +217,15 @@ struct RootView: View {
         }
     }
 
-    /// 在批次進來時就地過濾的收集器。
-    ///
-    /// 數量樣本與 workout 只留 start 落在顯示日的；睡眠留顯示日 ±1 天的，
-    /// 讓彙整器能完整分組跨午夜的相鄰 session，再自行忽略不歸屬的。
-    private actor SampleCollector {
-        private let quantityDates: Set<CalendarDate>
-        private let sleepDates: Set<CalendarDate>
-        private let timeZone: TimeZone
-        private var quantities: [QuantitySample] = []
-        private var sleep: [SleepSample] = []
-        private var workouts: [WorkoutSample] = []
+    private enum SyncUIState {
+        case idle
+        case running
+        case failed(String)
+        case finished(SyncSummary)
 
-        init(displayDate: CalendarDate, timeZone: TimeZone) {
-            self.timeZone = timeZone
-            self.quantityDates = [displayDate]
-            self.sleepDates = [
-                RootView.day(offset: -1, from: displayDate, timeZone: timeZone),
-                displayDate,
-                RootView.day(offset: 1, from: displayDate, timeZone: timeZone)
-            ]
-        }
-
-        func ingest(_ batch: HealthReadBatch) {
-            switch batch.payload {
-            case .quantity(let samples):
-                quantities += samples.filter { quantityDates.contains(CalendarDate($0.start, in: timeZone)) }
-            case .sleep(let samples):
-                sleep += samples.filter { sleepDates.contains(CalendarDate($0.start, in: timeZone)) }
-            case .workouts(let samples):
-                workouts += samples.filter { quantityDates.contains(CalendarDate($0.start, in: timeZone)) }
-            }
-        }
-
-        func collected() -> ([QuantitySample], [SleepSample], [WorkoutSample]) {
-            (quantities, sleep, workouts)
+        var isRunning: Bool {
+            if case .running = self { return true }
+            return false
         }
     }
 }

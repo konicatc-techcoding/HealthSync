@@ -17,6 +17,12 @@ public struct SyncState: Codable, Hashable, Sendable {
     public var backfillStartDate: CalendarDate?
     /// 已寫入本機、但還沒成功上傳的日期。
     public var pendingUploads: [CalendarDate]
+    /// 這些 daily 檔是用哪一版彙整規則算出來的。
+    ///
+    /// 與 `DailyAggregator.rulesVersion` 不符（含缺漏，例如舊版檔案）時，
+    /// 同步會把所有已存在的日期併入髒日全量重算。只在整輪成功後寫入，
+    /// 所以中途失敗的重算下一輪會重來，不會有半新半舊的檔案被當成算完。
+    public var rulesVersion: Int?
     public var failureState: FailureState
 
     public init(
@@ -26,6 +32,7 @@ public struct SyncState: Codable, Hashable, Sendable {
         lastSuccessfulSyncAt: ISO8601Timestamp? = nil,
         backfillStartDate: CalendarDate? = nil,
         pendingUploads: [CalendarDate] = [],
+        rulesVersion: Int? = nil,
         failureState: FailureState = FailureState()
     ) {
         self.schemaVersion = schemaVersion
@@ -34,6 +41,7 @@ public struct SyncState: Codable, Hashable, Sendable {
         self.lastSuccessfulSyncAt = lastSuccessfulSyncAt
         self.backfillStartDate = backfillStartDate
         self.pendingUploads = pendingUploads
+        self.rulesVersion = rulesVersion
         self.failureState = failureState
     }
 
@@ -69,6 +77,7 @@ public struct SyncState: Codable, Hashable, Sendable {
         case lastSuccessfulSyncAt = "last_successful_sync_at"
         case backfillStartDate = "backfill_start_date"
         case pendingUploads = "pending_uploads"
+        case rulesVersion = "rules_version"
         case failureState = "failure_state"
     }
 
@@ -80,6 +89,7 @@ public struct SyncState: Codable, Hashable, Sendable {
         try container.encode(lastSuccessfulSyncAt, forKey: .lastSuccessfulSyncAt)
         try container.encode(backfillStartDate, forKey: .backfillStartDate)
         try container.encode(pendingUploads, forKey: .pendingUploads)
+        try container.encode(rulesVersion, forKey: .rulesVersion)
         try container.encode(failureState, forKey: .failureState)
     }
 }

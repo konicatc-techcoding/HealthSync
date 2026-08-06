@@ -167,6 +167,7 @@ enum SnapshotFixtures {
             lastSuccessfulSyncAt: timestamp("2026-08-05T21:14:31+08:00"),
             backfillStartDate: date("2025-08-05"),
             pendingUploads: [date("2026-08-04"), date("2026-08-05")],
+            rulesVersion: 2,
             failureState: SyncState.FailureState()
         )
     }

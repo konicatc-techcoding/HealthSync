@@ -70,5 +70,7 @@ public enum PreferencesDefaults {
     public static let isAutomaticSyncEnabled = true
     public static let syncIntervalMinutes = 60
     public static let isWiFiOnlyUploadEnabled = true
-    public static let sourcePriority: [String] = []
+    /// 去重的來源優先序出廠值。詞彙是彙整器的**角色名**（bundle ID 歸類），
+    /// 不是 HealthKit 的顯示名——顯示名對不上任何清單。
+    public static let sourcePriority = ["Garmin Connect", "iPhone"]
 }
