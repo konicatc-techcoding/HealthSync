@@ -5,9 +5,11 @@ import UIKit
 struct RootView: View {
     @Environment(\.healthDataStore) private var store
     @Environment(\.syncCoordinator) private var syncCoordinator
+    @Environment(\.googleAuth) private var googleAuth
     @State private var storageErrorMessage: String?
     @State private var probeState: ProbeState = .idle
     @State private var syncState: SyncUIState = .idle
+    @State private var driveState: DriveState = .notLinked(note: nil)
     // 預設昨天：最近一個完整的日子，睡眠歸屬也完整；今天永遠只有半天資料。
     @State private var displayDate = RootView.day(offset: -1)
 
@@ -28,10 +30,58 @@ struct RootView: View {
             }
 
             probe
+
+            drive
         }
         .padding()
         .task {
             await prepareStorage()
+            await refreshDriveState()
+        }
+    }
+
+    /// Google Drive 帳號連結區塊。上傳是下一步，這裡只管身分。
+    private var drive: some View {
+        VStack(spacing: 8) {
+            Divider()
+            Text("Google Drive")
+                .font(.headline)
+
+            switch driveState {
+            case .notConfigured:
+                Text("尚未設定 Google OAuth client ID。請依 Config/GoogleOAuth.local.xcconfig.example 建立本機設定，重新執行 xcodegen 後再安裝。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            case .notLinked(let note):
+                if let note {
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Button("連結 Google Drive") {
+                    Task { await linkGoogleDrive() }
+                }
+                .buttonStyle(.bordered)
+            case .working:
+                ProgressView()
+            case .linked(let email):
+                Text(email.isEmpty ? "已連結" : "已連結：\(email)")
+                    .font(.footnote)
+                Button("解除連結") {
+                    Task { await unlinkGoogleDrive() }
+                }
+                .buttonStyle(.bordered)
+            case .failed(let message):
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                Button("連結 Google Drive") {
+                    Task { await linkGoogleDrive() }
+                }
+                .buttonStyle(.bordered)
+            }
         }
     }
 
@@ -133,6 +183,59 @@ struct RootView: View {
         probeState = .idle
     }
 
+    // MARK: - Google Drive 連結
+
+    private func refreshDriveState() async {
+        guard let googleAuth, googleAuth.configuration.isConfigured else {
+            driveState = .notConfigured
+            return
+        }
+        if let email = await googleAuth.linkedEmail() {
+            driveState = .linked(email)
+        } else {
+            driveState = .notLinked(note: nil)
+        }
+    }
+
+    private func linkGoogleDrive() async {
+        guard let googleAuth else { return }
+        driveState = .working
+        do {
+            let request = try await googleAuth.beginAuthorization()
+            // authenticator 以區域變數持有到 await 結束：
+            // session 對 presentationContextProvider 只留弱參照。
+            let authenticator = WebAuthenticator()
+            let callbackURL = try await authenticator.authenticate(
+                url: request.url,
+                callbackScheme: request.callbackScheme
+            )
+            let tokens = try await googleAuth.completeAuthorization(
+                callbackURL: callbackURL,
+                state: request.state,
+                codeVerifier: request.codeVerifier
+            )
+            driveState = .linked(tokens.email ?? "")
+        } catch WebAuthenticator.AuthenticationError.cancelled, GoogleAuthError.authorizationDenied {
+            // 取消不是錯誤：回未連結，配一句中性提示（AC-6）。
+            driveState = .notLinked(note: "已取消連結")
+        } catch GoogleAuthError.notConfigured {
+            driveState = .notConfigured
+        } catch {
+            driveState = .failed("連結失敗：\(error)")
+        }
+    }
+
+    private func unlinkGoogleDrive() async {
+        guard let googleAuth else { return }
+        driveState = .working
+        do {
+            try await googleAuth.disconnect()
+            driveState = .notLinked(note: nil)
+        } catch {
+            driveState = .failed("解除連結失敗：\(error)")
+        }
+    }
+
     private func runSync() async {
         guard let syncCoordinator else { return }
         syncState = .running
@@ -229,5 +332,13 @@ struct RootView: View {
             if case .running = self { return true }
             return false
         }
+    }
+
+    private enum DriveState {
+        case notConfigured
+        case notLinked(note: String?)
+        case working
+        case linked(String)
+        case failed(String)
     }
 }

@@ -1,0 +1,11 @@
+// Google OAuth 的建置設定。
+//
+// 這個檔案進版控，只放安全的預設值（空字串）。真正的 client ID 放在
+// GoogleOAuth.local.xcconfig（已被 .gitignore 排除）——照著
+// GoogleOAuth.local.xcconfig.example 建立即可。
+//
+// 未建立本機設定時 App 照常編譯與執行，Drive 區塊會顯示未設定提示。
+
+GOOGLE_OAUTH_CLIENT_ID =
+
+#include? "GoogleOAuth.local.xcconfig"
