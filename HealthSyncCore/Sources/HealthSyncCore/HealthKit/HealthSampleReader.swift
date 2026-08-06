@@ -83,12 +83,14 @@ public actor HealthSampleReader {
     ///
     /// - Parameters:
     ///   - startDate: 查詢下界；傳 nil 代表首次執行，由 `resolvedStartDate` 決定。
+    ///   - endDate: 查詢上界（含當天整天）；nil 代表讀到現在。既有呼叫不帶它，行為不變。
     ///   - anchors: 上次每個型別的游標。
     ///   - onBatch: 每一批的回呼。某個型別的 anchor 被拒絕時會從起始日重讀，
     ///     此後該型別的批次都帶 `didResetAnchor = true`，先前交出的同型別批次視為被取代。
     @discardableResult
     public func read(
         startDate: CalendarDate? = nil,
+        endDate: CalendarDate? = nil,
         anchors: [HealthSampleTypeIdentifier: HealthQueryAnchor] = [:],
         onBatch: @Sendable (HealthReadBatch) async -> Void = { _ in }
     ) async throws -> HealthReadResult {
@@ -111,6 +113,7 @@ public actor HealthSampleReader {
                     batch = try await source.readBatch(
                         type: type,
                         since: resolvedStart,
+                        until: endDate,
                         anchor: anchor,
                         limit: batchLimit
                     )

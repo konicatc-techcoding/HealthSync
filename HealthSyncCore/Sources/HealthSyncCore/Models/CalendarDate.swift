@@ -52,6 +52,15 @@ public struct CalendarDate: Hashable, Comparable, Sendable, CustomStringConverti
         String(format: "%04d-%02d-%02d", year, month, day)
     }
 
+    /// 位移 `days` 天後的行事曆日；日期解析不出來時回傳 `nil`。
+    public func adding(days: Int, in timeZone: TimeZone) -> CalendarDate? {
+        guard let start = startOfDay(in: timeZone) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let shifted = calendar.date(byAdding: .day, value: days, to: start) else { return nil }
+        return CalendarDate(shifted, in: timeZone)
+    }
+
     /// 這一天在指定時區的起點。
     public func startOfDay(in timeZone: TimeZone) -> Date? {
         var calendar = Calendar(identifier: .gregorian)

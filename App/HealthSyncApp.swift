@@ -12,16 +12,23 @@ struct HealthSyncApp: App {
     /// 那裡的檔案系統可以隨時清掉，而且在「檔案」App 中看不到——
     /// 健康資料寫進去等於既沒存到也沒人知道。
     private let store: FileHealthDataStore?
+    /// 全 App 唯一的同步協調器。與儲存層一樣釘在這裡：
+    /// 它是 actor，同一個實例內的同步不會彼此交錯。App 端只做依賴組裝。
+    private let syncCoordinator: SyncCoordinator?
 
     init() {
         store = (try? FileHealthDataStore.documentsDirectory())
             .map { FileHealthDataStore(containerDirectory: $0) }
+        syncCoordinator = store.map {
+            SyncCoordinator(reader: HealthSampleReader(source: HealthKitSampleSource()), store: $0)
+        }
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(\.healthDataStore, store)
+                .environment(\.syncCoordinator, syncCoordinator)
         }
     }
 }
@@ -35,5 +42,17 @@ extension EnvironmentValues {
     var healthDataStore: (any HealthDataStoring)? {
         get { self[HealthDataStoreKey.self] }
         set { self[HealthDataStoreKey.self] = newValue }
+    }
+}
+
+private struct SyncCoordinatorKey: EnvironmentKey {
+    static let defaultValue: SyncCoordinator? = nil
+}
+
+extension EnvironmentValues {
+    /// 由 App 建立、往下傳遞的唯一同步協調器實例。
+    var syncCoordinator: SyncCoordinator? {
+        get { self[SyncCoordinatorKey.self] }
+        set { self[SyncCoordinatorKey.self] = newValue }
     }
 }

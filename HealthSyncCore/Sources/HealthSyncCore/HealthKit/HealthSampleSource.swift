@@ -48,6 +48,8 @@ public enum HealthSampleSourceError: Error, Equatable {
     /// 靜默略過下界的話，查詢會退化成無下界的全歷史讀取——固定起點失效，
     /// 而且失效的方向是「讀更多」而不是報錯。這種失效必須是明確的錯。
     case invalidStartDate(CalendarDate)
+    /// 查詢上界無法轉成時間點。與下界同理：靜默略過會讀到比要求更多的資料。
+    case invalidEndDate(CalendarDate)
 }
 
 /// 原始樣本的來源。
@@ -70,11 +72,14 @@ public protocol HealthSampleSource: Sendable {
     /// - Parameters:
     ///   - type: 要讀的型別。
     ///   - startDate: 查詢下界；`anchor` 為 nil 時從這一天開始全量讀。
+    ///   - endDate: 查詢上界（含當天整天）；nil 代表讀到現在。
+    ///     髒日重算靠它把重讀限制在 ±1 天視窗，不必掃到今天。
     ///   - anchor: 上次的游標，第一次讀傳 nil。
     ///   - limit: 這一批最多幾筆。
     func readBatch(
         type: HealthSampleTypeIdentifier,
         since startDate: CalendarDate,
+        until endDate: CalendarDate?,
         anchor: HealthQueryAnchor?,
         limit: Int
     ) async throws -> HealthSourceBatch

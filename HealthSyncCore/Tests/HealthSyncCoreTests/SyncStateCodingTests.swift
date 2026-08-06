@@ -21,8 +21,19 @@ final class SyncStateCodingTests: XCTestCase {
         XCTAssertEqual(state.lastSuccessfulSyncAt?.rawValue, "2026-08-05T21:14:31+08:00")
         XCTAssertEqual(state.backfillStartDate, CalendarDate(year: 2025, month: 8, day: 5))
         XCTAssertEqual(state.pendingUploads.map(\.description), ["2026-08-04", "2026-08-05"])
+        XCTAssertEqual(state.rulesVersion, 2)
         XCTAssertEqual(state.failureState.consecutiveFailures, 0)
         XCTAssertNil(state.failureState.lastNotifiedAt)
+    }
+
+    /// 舊版檔案沒有 `rules_version`：解碼不得失敗，值視為缺漏（同步會當成不符、全量重算）。
+    func testAFileWithoutRulesVersionStillDecodes() throws {
+        var object = try Fixture.object("sync_state")
+        object.removeValue(forKey: "rules_version")
+        let data = try JSONSerialization.data(withJSONObject: object)
+
+        let state = try HealthJSON.decode(SyncState.self, from: data)
+        XCTAssertNil(state.rulesVersion)
     }
 
     /// 檔案不存在時要有可用的預設值，而且它自己也必須能編碼成完整結構。
@@ -32,7 +43,7 @@ final class SyncStateCodingTests: XCTestCase {
         XCTAssertEqual(object["schema_version"] as? String, "1.0")
         XCTAssertEqual(object["anchors"] as? [String: String], [:])
         XCTAssertEqual(object["pending_uploads"] as? [String], [])
-        for key in ["last_sync_started_at", "last_successful_sync_at", "backfill_start_date"] {
+        for key in ["last_sync_started_at", "last_successful_sync_at", "backfill_start_date", "rules_version"] {
             XCTAssertTrue(object[key] is NSNull, "\(key) 應為 null 且不得省略")
         }
         let failure = object["failure_state"] as? [String: Any]

@@ -36,6 +36,7 @@ actor HealthKitSampleSource: HealthSampleSource {
     func readBatch(
         type: HealthSampleTypeIdentifier,
         since startDate: CalendarDate,
+        until endDate: CalendarDate?,
         anchor: HealthQueryAnchor?,
         limit: Int
     ) async throws -> HealthSourceBatch {
@@ -49,9 +50,18 @@ actor HealthKitSampleSource: HealthSampleSource {
         guard let lowerBound = startDate.startOfDay(in: timeZone) else {
             throw HealthSampleSourceError.invalidStartDate(startDate)
         }
+        // 上界含 endDate 當天整天：排除的是隔天起點之後才開始的樣本。
+        // 與下界同理，指定了卻解析不出來必須是明確的錯，不能靜默變成讀到現在。
+        var upperBound: Date?
+        if let endDate {
+            guard let exclusiveEnd = endDate.adding(days: 1, in: timeZone)?.startOfDay(in: timeZone) else {
+                throw HealthSampleSourceError.invalidEndDate(endDate)
+            }
+            upperBound = exclusiveEnd
+        }
         let predicate = HKQuery.predicateForSamples(
             withStart: lowerBound,
-            end: nil,
+            end: upperBound,
             options: [.strictStartDate]
         )
 
