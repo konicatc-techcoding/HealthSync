@@ -71,10 +71,13 @@ enum SampleBuilder {
         return date
     }
 
+    // `bundle` 預設空字串：歸不了類的來源沿用顯示名，所以既有測試直接以
+    // 角色名當 source 傳入即可，行為與正規化前相同。要測分類路徑時才給 bundle。
     static func quantity(
         _ type: HealthSampleTypeIdentifier = .stepCount,
         value: Double = 100,
         source: String = "Garmin Connect",
+        bundle: String = "",
         from start: String,
         to end: String
     ) -> QuantitySample {
@@ -83,6 +86,7 @@ enum SampleBuilder {
             value: value,
             unit: type.unit ?? HealthUnit.count,
             sourceName: source,
+            sourceBundleIdentifier: bundle,
             start: instant(start),
             end: instant(end)
         )
@@ -91,15 +95,17 @@ enum SampleBuilder {
     static func sleep(
         stage: SleepStage = .core,
         source: String = "Garmin Connect",
+        bundle: String = "",
         from start: String,
         to end: String
     ) -> SleepSample {
-        SleepSample(stage: stage, sourceName: source, start: instant(start), end: instant(end))
+        SleepSample(stage: stage, sourceName: source, sourceBundleIdentifier: bundle, start: instant(start), end: instant(end))
     }
 
     static func workout(
         type: String = "running",
         source: String = "Garmin Connect",
+        bundle: String = "",
         from start: String,
         to end: String
     ) -> WorkoutSample {
@@ -111,7 +117,8 @@ enum SampleBuilder {
             distanceMeters: 8021.4,
             averageHeartRate: 152.1,
             maximumHeartRate: 178,
-            sourceName: source
+            sourceName: source,
+            sourceBundleIdentifier: bundle
         )
     }
 
